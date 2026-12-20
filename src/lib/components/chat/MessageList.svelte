@@ -3,14 +3,17 @@
 	import { tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import { Spinner, Avatar } from '$lib/components/ui';
-	import { Hash, Megaphone, Lock, Users, Search, X } from 'lucide-svelte';
+	import { Hash, Megaphone, Lock, Users, Search, Filter, ChevronDown } from 'lucide-svelte';
 	import { getChannelHeaderActions, getChannelIcon as getRegistryChannelIcon } from '$lib/channelTypes';
 	import MessageItem from './MessageItem.svelte';
 	import { getErrorMessage } from '$lib/utils/apiError';
 	import {
 		activeChannel,
+		activeCommunityChannels,
+		activeCommunityId,
 		messages,
 		setMessages,
+		setActiveChannel,
 		removeMessage
 	} from '$lib/stores/community';
 	import {
@@ -59,6 +62,9 @@
 	let hasSearched = $state(false);
 	let searchInputRef = $state<HTMLInputElement | null>(null);
 	let hidMemberSidebar = false;
+	let showChannelFilter = $state(false);
+	let selectedChannelIds = $state<string[]>([]);
+	let channelFilterRef = $state<HTMLDivElement | null>(null);
 
 	let isDm = $derived(!!dmConversationId);
 	let channelMessages = $derived(
@@ -71,9 +77,12 @@
 
 	onMount(() => {
 		function handleOutsideClick(event: MouseEvent) {
-			if (!showPinnedDropdown || !pinnedPanelRef) return;
-			if (!pinnedPanelRef.contains(event.target as Node)) {
+			const target = event.target as Node;
+			if (showPinnedDropdown && pinnedPanelRef && !pinnedPanelRef.contains(target)) {
 				showPinnedDropdown = false;
+			}
+			if (showChannelFilter && channelFilterRef && !channelFilterRef.contains(target)) {
+				showChannelFilter = false;
 			}
 		}
 
@@ -363,11 +372,20 @@
 		searchError = null;
 		hasMoreSearch = false;
 		hasSearched = false;
+		showChannelFilter = false;
+		selectedChannelIds = [];
+	}
+
+	function toggleChannelFilter(channelId: string, checked: boolean) {
+		selectedChannelIds = checked
+			? [...selectedChannelIds, channelId]
+			: selectedChannelIds.filter((id) => id !== channelId);
 	}
 
 	async function runSearch(append = false) {
 		const query = searchQuery.trim();
-		if (!query || !channelId || isDm) return;
+		const communityId = $activeCommunityId;
+		if (!query || !channelId || isDm || !communityId) return;
 
 		isSearching = true;
 		searchError = null;
@@ -378,7 +396,12 @@
 
 		try {
 			const before = append ? searchResults[searchResults.length - 1]?.id : undefined;
-			const results = await api.searchMessages(channelId, { query, limit: 25, before });
+			const results = await api.searchCommunityMessages(communityId, {
+				query,
+				channels: selectedChannelIds.length > 0 ? selectedChannelIds : undefined,
+				limit: 25,
+				before
+			});
 			searchResults = append ? [...searchResults, ...results] : results;
 			hasMoreSearch = results.length >= 25;
 			hasSearched = true;
@@ -390,9 +413,20 @@
 		}
 	}
 
-	async function openSearchResult(messageId: string) {
+	function openSearchResult(result: Message) {
 		setSearchOpen(false);
-		await jumpToMessage(messageId);
+		if (result.channelId === channelId) {
+			void jumpToMessage(result.id);
+			return;
+		}
+
+		const targetChannel = get(activeCommunityChannels).find((c) => c.id === result.channelId);
+		if (!targetChannel) {
+			addToast({ type: 'warning', message: 'Channel for this result is not available.' });
+			return;
+		}
+		pendingMessageId.set(result.id);
+		setActiveChannel(targetChannel);
 	}
 
 	function handleSearchKeydown(event: KeyboardEvent) {
@@ -749,6 +783,57 @@
 							Search
 						</button>
 					</div>
+					<div class="mt-2 flex items-center gap-2">
+						<div class="relative" bind:this={channelFilterRef}>
+							<button
+								onclick={() => (showChannelFilter = !showChannelFilter)}
+								class="flex items-center gap-1 px-2 py-1 text-xs rounded-md border border-border bg-background text-text-secondary hover:text-text-primary transition-colors"
+							>
+								<Filter size={12} />
+								{selectedChannelIds.length === 0
+									? 'All channels'
+									: `${selectedChannelIds.length} channel${selectedChannelIds.length === 1 ? '' : 's'}`}
+								<ChevronDown size={12} />
+							</button>
+							{#if showChannelFilter}
+								<div
+									class="absolute left-0 top-full mt-1 w-64 max-h-64 overflow-y-auto bg-surface border border-border rounded-lg shadow-xl z-50 p-1"
+								>
+									<button
+										onclick={() => (selectedChannelIds = [])}
+										class="w-full text-left px-2 py-1.5 text-sm rounded hover:bg-surface-hover {selectedChannelIds.length ===
+										0
+											? 'text-primary'
+											: 'text-text-primary'}"
+									>
+										All channels
+									</button>
+									{#each $activeCommunityChannels as channel (channel.id)}
+										<label
+											class="flex items-center gap-2 px-2 py-1.5 text-sm rounded hover:bg-surface-hover cursor-pointer text-text-primary"
+										>
+											<input
+												type="checkbox"
+												checked={selectedChannelIds.includes(channel.id)}
+												onchange={(e) =>
+													toggleChannelFilter(channel.id, e.currentTarget.checked)}
+												class="accent-primary"
+											/>
+											<span class="truncate">{channel.name}</span>
+										</label>
+									{/each}
+								</div>
+							{/if}
+						</div>
+						{#if selectedChannelIds.length > 0}
+							<button
+								onclick={() => (selectedChannelIds = [])}
+								class="text-xs text-text-muted hover:text-text-primary"
+							>
+								Clear
+							</button>
+						{/if}
+					</div>
 					<p class="mt-2 text-[11px] text-text-muted">
 						Filters: from:user, has:attachment, before:date, after:date. Quote a phrase with
 						"double quotes".
@@ -771,8 +856,11 @@
 						<p class="px-2 py-3 text-sm text-text-muted">Type a query and press Enter.</p>
 					{:else}
 						{#each searchResults as result (result.id)}
+							{@const resultChannel = $activeCommunityChannels.find(
+								(channel) => channel.id === result.channelId
+							)}
 							<button
-								onclick={() => openSearchResult(result.id)}
+								onclick={() => openSearchResult(result)}
 								class="w-full text-left px-2 py-2 rounded-lg hover:bg-surface-hover transition-colors"
 							>
 								<div class="flex items-center gap-2">
@@ -780,6 +868,11 @@
 									<span class="text-sm font-medium text-text-primary truncate">
 										{result.author?.displayName || result.author?.username || 'Unknown user'}
 									</span>
+									{#if resultChannel}
+										<span class="text-[11px] text-text-muted shrink-0"
+											>#{resultChannel.name}</span
+										>
+									{/if}
 									<span class="text-[11px] text-text-muted shrink-0">
 										{new Date(result.createdAt).toLocaleString()}
 									</span>

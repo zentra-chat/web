@@ -1044,6 +1044,21 @@ class ApiClient {
 		return result.data;
 	}
 
+	async searchCommunityMessages(
+		communityId: string,
+		options: { query: string; channels?: string[]; limit?: number; before?: string }
+	): Promise<Message[]> {
+		const params = new URLSearchParams({ q: options.query });
+		if (options.channels?.length) params.set('channels', options.channels.join(','));
+		if (options.limit) params.set('limit', String(options.limit));
+		if (options.before) params.set('before', options.before);
+
+		const result = await this.request<ApiResponse<Message[]>>(
+			`/messages/communities/${communityId}/messages/search?${params}`
+		);
+		return result.data;
+	}
+
 	async sendMessage(channelId: string, data: SendMessageRequest): Promise<Message> {
 		const result = await this.request<ApiResponse<Message>>(
 			`/messages/channels/${channelId}/messages`,

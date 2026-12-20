@@ -54,13 +54,13 @@ function postProcessMentions(html: string, resolver?: MentionResolver): string {
 	// Role mentions: &lt;@&amp;UUID&gt;
 	html = html.replace(new RegExp(`&lt;@&amp;(${UUID_PATTERN})&gt;`, 'gi'), (_, id) => {
 		const name = resolver?.getRoleName?.(id) ?? id.slice(0, 8);
-		return `<span class="mention mention-role" data-mention-id="${id}">@${name}</span>`;
+		return `<span class="mention mention-role" data-mention-id="${id}">@${escapeHtml(name)}</span>`;
 	});
 
 	// User mentions: &lt;@UUID&gt;
 	html = html.replace(new RegExp(`&lt;@(${UUID_PATTERN})&gt;`, 'gi'), (_, id) => {
 		const name = resolver?.getUserName?.(id) ?? id.slice(0, 8);
-		return `<span class="mention mention-user" data-mention-id="${id}">@${name}</span>`;
+		return `<span class="mention mention-user" data-mention-id="${id}">@${escapeHtml(name)}</span>`;
 	});
 
 	// @everyone / @here
@@ -81,7 +81,8 @@ function postProcessEmojis(html: string, emojiResolver?: EmojiResolver): string 
 		(match, name, id) => {
 			const emoji = emojiResolver?.getCustomEmoji?.(id);
 			if (emoji) {
-				return `<img class="custom-emoji" src="${emoji.imageUrl}" alt=":${emoji.name}:" title=":${emoji.name}:" draggable="false" />`;
+				const emojiName = escapeHtml(emoji.name);
+				return `<img class="custom-emoji" src="${escapeHtml(emoji.imageUrl)}" alt=":${emojiName}:" title=":${emojiName}:" draggable="false" />`;
 			}
 			// Fall back to showing the shortcode if we can't resolve it
 			return `:${name}:`;
@@ -99,7 +100,8 @@ function postProcessEmojis(html: string, emojiResolver?: EmojiResolver): string 
 			if (!_skinTone && emojiResolver?.getCustomEmojiByName) {
 				const customEmoji = emojiResolver.getCustomEmojiByName(code);
 				if (customEmoji) {
-					return `<img class="custom-emoji" src="${customEmoji.imageUrl}" alt=":${customEmoji.name}:" title=":${customEmoji.name}:" draggable="false" />`;
+					const emojiName = escapeHtml(customEmoji.name);
+					return `<img class="custom-emoji" src="${escapeHtml(customEmoji.imageUrl)}" alt=":${emojiName}:" title=":${emojiName}:" draggable="false" />`;
 				}
 			}
 

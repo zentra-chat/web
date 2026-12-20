@@ -62,7 +62,6 @@
 	let hasMoreSearch = $state(false);
 	let hasSearched = $state(false);
 	let searchInputRef = $state<HTMLInputElement | null>(null);
-	let hidMemberSidebar = false;
 	let openFilter = $state<'channels' | 'from' | 'date' | null>(null);
 	let selectedChannelIds = $state<string[]>([]);
 	let fromUser = $state<User | null>(null);
@@ -128,7 +127,6 @@
 			hasMore = true;
 			stickToBottomUntil = Date.now() + 1500;
 			showSearch = false;
-			restoreMemberSidebar();
 			resetSearch();
 			loadMessages();
 
@@ -365,25 +363,12 @@
 		if (open) {
 			if (isDm) return;
 			showSearch = true;
-			if (get(showMemberSidebar)) {
-				toggleMemberSidebar();
-				hidMemberSidebar = true;
-			}
 			void tick().then(() => searchInputRef?.focus());
 			return;
 		}
 
 		showSearch = false;
-		restoreMemberSidebar();
 		resetSearch();
-	}
-
-	function restoreMemberSidebar() {
-		if (!hidMemberSidebar) return;
-		hidMemberSidebar = false;
-		if (!get(showMemberSidebar)) {
-			toggleMemberSidebar();
-		}
 	}
 
 	function resetSearch() {

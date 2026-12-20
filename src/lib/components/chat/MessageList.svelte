@@ -3,7 +3,7 @@
 	import { tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import { Spinner, Avatar } from '$lib/components/ui';
-	import { Hash, Megaphone, Lock, Users, Search, Filter, ChevronDown } from 'lucide-svelte';
+	import { Hash, Megaphone, Lock, Users, Search, Filter, ChevronDown, Paperclip, Calendar } from 'lucide-svelte';
 	import { getChannelHeaderActions, getChannelIcon as getRegistryChannelIcon } from '$lib/channelTypes';
 	import MessageItem from './MessageItem.svelte';
 	import { getErrorMessage } from '$lib/utils/apiError';
@@ -11,6 +11,7 @@
 		activeChannel,
 		activeCommunityChannels,
 		activeCommunityId,
+		activeCommunityMembers,
 		messages,
 		setMessages,
 		setActiveChannel,
@@ -31,7 +32,7 @@
 	} from '$lib/stores/dm';
 	import { currentUserId } from '$lib/stores/instance';
 	import { api, websocket } from '$lib/api';
-	import type { Message, Channel } from '$lib/types';
+	import type { Message, Channel, User } from '$lib/types';
 
 	interface Props {
 		channelId?: string;
@@ -62,9 +63,28 @@
 	let hasSearched = $state(false);
 	let searchInputRef = $state<HTMLInputElement | null>(null);
 	let hidMemberSidebar = false;
-	let showChannelFilter = $state(false);
+	let openFilter = $state<'channels' | 'from' | 'date' | null>(null);
 	let selectedChannelIds = $state<string[]>([]);
-	let channelFilterRef = $state<HTMLDivElement | null>(null);
+	let fromUser = $state<User | null>(null);
+	let hasAttachment = $state(false);
+	let beforeDate = $state('');
+	let afterDate = $state('');
+	let memberFilterQuery = $state('');
+	let filtersRef = $state<HTMLDivElement | null>(null);
+
+	let filteredMembers = $derived(
+		$activeCommunityMembers
+			.filter((member) => member.user)
+			.filter((member) => {
+				const query = memberFilterQuery.trim().toLowerCase();
+				if (!query) return true;
+				const user = member.user;
+				return (
+					(user?.username || '').toLowerCase().includes(query) ||
+					(user?.displayName || '').toLowerCase().includes(query)
+				);
+			})
+	);
 
 	let isDm = $derived(!!dmConversationId);
 	let channelMessages = $derived(
@@ -81,8 +101,8 @@
 			if (showPinnedDropdown && pinnedPanelRef && !pinnedPanelRef.contains(target)) {
 				showPinnedDropdown = false;
 			}
-			if (showChannelFilter && channelFilterRef && !channelFilterRef.contains(target)) {
-				showChannelFilter = false;
+			if (openFilter && filtersRef && !filtersRef.contains(target)) {
+				openFilter = null;
 			}
 		}
 
@@ -372,8 +392,37 @@
 		searchError = null;
 		hasMoreSearch = false;
 		hasSearched = false;
-		showChannelFilter = false;
+		openFilter = null;
 		selectedChannelIds = [];
+		fromUser = null;
+		hasAttachment = false;
+		beforeDate = '';
+		afterDate = '';
+		memberFilterQuery = '';
+	}
+
+	function buildSearchQuery(): string {
+		let query = searchQuery.trim();
+		if (fromUser) query += ` from:${fromUser.username}`;
+		if (hasAttachment) query += ' has:attachment';
+		if (beforeDate) query += ` before:${beforeDate}`;
+		if (afterDate) query += ` after:${afterDate}`;
+		return query.trim();
+	}
+
+	function filterChipClass(active: boolean): string {
+		return `flex items-center gap-1 px-2 py-1 text-xs rounded-md border transition-colors ${
+			active
+				? 'border-primary/50 bg-primary/10 text-primary'
+				: 'border-border bg-background text-text-secondary hover:text-text-primary'
+		}`;
+	}
+
+	function dateFilterLabel(): string {
+		if (beforeDate && afterDate) return `${afterDate} to ${beforeDate}`;
+		if (afterDate) return `After ${afterDate}`;
+		if (beforeDate) return `Before ${beforeDate}`;
+		return 'Any time';
 	}
 
 	function toggleChannelFilter(channelId: string, checked: boolean) {
@@ -383,7 +432,7 @@
 	}
 
 	async function runSearch(append = false) {
-		const query = searchQuery.trim();
+		const query = buildSearchQuery();
 		const communityId = $activeCommunityId;
 		if (!query || !channelId || isDm || !communityId) return;
 
@@ -777,17 +826,17 @@
 						/>
 						<button
 							onclick={() => runSearch()}
-							disabled={isSearching || !searchQuery.trim()}
+							disabled={isSearching || !buildSearchQuery()}
 							class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-xs rounded-md bg-primary text-background hover:bg-primary-hover transition-colors disabled:opacity-50"
 						>
 							Search
 						</button>
 					</div>
-					<div class="mt-2 flex items-center gap-2">
-						<div class="relative" bind:this={channelFilterRef}>
+					<div class="mt-2 flex items-center gap-2 flex-wrap" bind:this={filtersRef}>
+						<div class="relative">
 							<button
-								onclick={() => (showChannelFilter = !showChannelFilter)}
-								class="flex items-center gap-1 px-2 py-1 text-xs rounded-md border border-border bg-background text-text-secondary hover:text-text-primary transition-colors"
+								onclick={() => (openFilter = openFilter === 'channels' ? null : 'channels')}
+								class={filterChipClass(selectedChannelIds.length > 0)}
 							>
 								<Filter size={12} />
 								{selectedChannelIds.length === 0
@@ -795,7 +844,7 @@
 									: `${selectedChannelIds.length} channel${selectedChannelIds.length === 1 ? '' : 's'}`}
 								<ChevronDown size={12} />
 							</button>
-							{#if showChannelFilter}
+							{#if openFilter === 'channels'}
 								<div
 									class="absolute left-0 top-full mt-1 w-64 max-h-64 overflow-y-auto bg-surface border border-border rounded-lg shadow-xl z-50 p-1"
 								>
@@ -825,14 +874,112 @@
 								</div>
 							{/if}
 						</div>
-						{#if selectedChannelIds.length > 0}
+
+						<div class="relative">
 							<button
-								onclick={() => (selectedChannelIds = [])}
-								class="text-xs text-text-muted hover:text-text-primary"
+								onclick={() => (openFilter = openFilter === 'from' ? null : 'from')}
+								class={filterChipClass(!!fromUser)}
 							>
-								Clear
+								<Users size={12} />
+								{fromUser ? fromUser.displayName || fromUser.username : 'Anyone'}
+								<ChevronDown size={12} />
 							</button>
-						{/if}
+							{#if openFilter === 'from'}
+								<div
+									class="absolute left-0 top-full mt-1 w-64 max-h-72 overflow-y-auto bg-surface border border-border rounded-lg shadow-xl z-50 p-1"
+								>
+									<input
+										bind:value={memberFilterQuery}
+										placeholder="Filter members"
+										class="w-full mb-1 px-2 py-1.5 text-sm bg-background border border-border rounded text-text-primary placeholder-text-muted focus:outline-none focus:ring-1 focus:ring-primary"
+									/>
+									<button
+										onclick={() => {
+											fromUser = null;
+											openFilter = null;
+										}}
+										class="w-full text-left px-2 py-1.5 text-sm rounded hover:bg-surface-hover {fromUser
+											? 'text-text-primary'
+											: 'text-primary'}"
+									>
+										Anyone
+									</button>
+									{#each filteredMembers as member (member.userId)}
+										{@const memberUser = member.user}
+										{#if memberUser}
+											<button
+												onclick={() => {
+													fromUser = memberUser;
+													openFilter = null;
+												}}
+												class="w-full flex items-center gap-2 px-2 py-1.5 text-sm rounded hover:bg-surface-hover {fromUser?.id ===
+												memberUser.id
+													? 'text-primary'
+													: 'text-text-primary'}"
+											>
+												<Avatar user={memberUser} size="sm" />
+												<span class="truncate"
+													>{memberUser.displayName || memberUser.username}</span
+												>
+											</button>
+										{/if}
+									{/each}
+								</div>
+							{/if}
+						</div>
+
+						<button
+							onclick={() => (hasAttachment = !hasAttachment)}
+							class={filterChipClass(hasAttachment)}
+							title="Only messages with attachments"
+						>
+							<Paperclip size={12} />
+							Attachments
+						</button>
+
+						<div class="relative">
+							<button
+								onclick={() => (openFilter = openFilter === 'date' ? null : 'date')}
+								class={filterChipClass(!!beforeDate || !!afterDate)}
+							>
+								<Calendar size={12} />
+								{dateFilterLabel()}
+								<ChevronDown size={12} />
+							</button>
+							{#if openFilter === 'date'}
+								<div
+									class="absolute left-0 top-full mt-1 w-60 bg-surface border border-border rounded-lg shadow-xl z-50 p-3 space-y-2"
+								>
+									<label class="block text-xs text-text-muted">
+										After
+										<input
+											type="date"
+											bind:value={afterDate}
+											class="mt-1 w-full px-2 py-1 text-sm bg-background border border-border rounded text-text-primary"
+										/>
+									</label>
+									<label class="block text-xs text-text-muted">
+										Before
+										<input
+											type="date"
+											bind:value={beforeDate}
+											class="mt-1 w-full px-2 py-1 text-sm bg-background border border-border rounded text-text-primary"
+										/>
+									</label>
+									{#if beforeDate || afterDate}
+										<button
+											onclick={() => {
+												beforeDate = '';
+												afterDate = '';
+											}}
+											class="text-xs text-text-muted hover:text-text-primary"
+										>
+											Clear dates
+										</button>
+									{/if}
+								</div>
+							{/if}
+						</div>
 					</div>
 					<p class="mt-2 text-[11px] text-text-muted">
 						Filters: from:user, has:attachment, before:date, after:date. Quote a phrase with

@@ -3,7 +3,7 @@
 	import { tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import { Spinner, Avatar } from '$lib/components/ui';
-	import { Hash, Megaphone, Lock, Users } from 'lucide-svelte';
+	import { Hash, Megaphone, Lock, Users, Search, X } from 'lucide-svelte';
 	import { getChannelHeaderActions, getChannelIcon as getRegistryChannelIcon } from '$lib/channelTypes';
 	import MessageItem from './MessageItem.svelte';
 	import { getErrorMessage } from '$lib/utils/apiError';
@@ -50,6 +50,15 @@
 	let pinnedError = $state<string | null>(null);
 	let pinnedPanelRef: HTMLDivElement | null = $state(null);
 
+	let showSearch = $state(false);
+	let searchQuery = $state('');
+	let searchResults = $state<Message[]>([]);
+	let isSearching = $state(false);
+	let searchError = $state<string | null>(null);
+	let hasMoreSearch = $state(false);
+	let hasSearched = $state(false);
+	let searchInputRef = $state<HTMLInputElement | null>(null);
+
 	let isDm = $derived(!!dmConversationId);
 	let channelMessages = $derived(
 		dmConversationId
@@ -67,8 +76,20 @@
 			}
 		}
 
+		function handleGlobalKeydown(event: KeyboardEvent) {
+			if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'f') return;
+			if (!channelId || dmConversationId) return;
+			event.preventDefault();
+			showSearch = true;
+			void tick().then(() => searchInputRef?.focus());
+		}
+
 		document.addEventListener('mousedown', handleOutsideClick);
-		return () => document.removeEventListener('mousedown', handleOutsideClick);
+		document.addEventListener('keydown', handleGlobalKeydown);
+		return () => {
+			document.removeEventListener('mousedown', handleOutsideClick);
+			document.removeEventListener('keydown', handleGlobalKeydown);
+		};
 	});
 
 	$effect(() => {
@@ -77,6 +98,8 @@
 			isFirstLoad = true;
 			hasMore = true;
 			stickToBottomUntil = Date.now() + 1500;
+			showSearch = false;
+			resetSearch();
 			loadMessages();
 
 			// Subscribe to channel events
@@ -304,6 +327,107 @@
 		return '[No text content]';
 	}
 
+	function toggleSearch() {
+		if (isDm) return;
+		showSearch = !showSearch;
+		if (showSearch) {
+			void tick().then(() => searchInputRef?.focus());
+		} else {
+			resetSearch();
+		}
+	}
+
+	function resetSearch() {
+		searchQuery = '';
+		searchResults = [];
+		searchError = null;
+		hasMoreSearch = false;
+		hasSearched = false;
+	}
+
+	async function runSearch(append = false) {
+		const query = searchQuery.trim();
+		if (!query || !channelId || isDm) return;
+
+		isSearching = true;
+		searchError = null;
+		if (!append) {
+			searchResults = [];
+			hasMoreSearch = false;
+		}
+
+		try {
+			const before = append ? searchResults[searchResults.length - 1]?.id : undefined;
+			const results = await api.searchMessages(channelId, { query, limit: 25, before });
+			searchResults = append ? [...searchResults, ...results] : results;
+			hasMoreSearch = results.length >= 25;
+			hasSearched = true;
+		} catch (err) {
+			searchError = getErrorMessage(err, 'Failed to search messages');
+			console.error('Failed to search messages:', err);
+		} finally {
+			isSearching = false;
+		}
+	}
+
+	async function openSearchResult(messageId: string) {
+		showSearch = false;
+		await jumpToMessage(messageId);
+	}
+
+	function handleSearchKeydown(event: KeyboardEvent) {
+		if (event.key === 'Escape') {
+			event.preventDefault();
+			toggleSearch();
+		} else if (event.key === 'Enter') {
+			event.preventDefault();
+			void runSearch();
+		}
+	}
+
+	function searchTerms(query: string): string[] {
+		const tokens = query.match(/"[^"]+"|\S+/g) || [];
+		return tokens
+			.map((token) => token.replace(/^"|"$/g, '').trim())
+			.filter((token) => token && !/^(from|has|before|after):/i.test(token));
+	}
+
+	function escapeRegExp(value: string): string {
+		return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	}
+
+	function snippetParts(
+		content: string | null | undefined,
+		terms: string[]
+	): { text: string; match: boolean }[] {
+		const clean = (content || '').replace(/\s+/g, ' ').trim();
+		if (!clean) return [{ text: '[Attachment message]', match: false }];
+
+		const lower = clean.toLowerCase();
+		let first = -1;
+		for (const term of terms) {
+			const index = lower.indexOf(term.toLowerCase());
+			if (index !== -1 && (first === -1 || index < first)) first = index;
+		}
+
+		const start = first > 80 ? first - 40 : 0;
+		let text = clean.slice(start, start + 200);
+		if (start > 0) text = '...' + text;
+		if (start + 200 < clean.length) text = text + '...';
+
+		if (terms.length === 0) return [{ text, match: false }];
+
+		const pattern = new RegExp(
+			'(' + terms.map(escapeRegExp).sort((a, b) => b.length - a.length).join('|') + ')',
+			'gi'
+		);
+		const termSet = new Set(terms.map((term) => term.toLowerCase()));
+		return text
+			.split(pattern)
+			.filter((part) => part !== '')
+			.map((part) => ({ text: part, match: termSet.has(part.toLowerCase()) }));
+	}
+
 	async function jumpToMessage(messageId: string) {
 		await tick();
 		let target = document.getElementById(`message-container-${messageId}`);
@@ -393,6 +517,15 @@
 
 			<div class="ml-auto relative" bind:this={pinnedPanelRef}>
 				<div class="flex items-center gap-2">
+					<button
+						onclick={toggleSearch}
+						class="p-2 {showSearch
+							? 'text-text-primary'
+							: 'text-text-muted'} hover:text-text-primary transition-colors"
+						title="Search messages (Ctrl+F)"
+					>
+						<Search size={20} />
+					</button>
 					{#each headerActions as action (action.id)}
 						{@const ActionIcon = action.icon}
 						{@const isMembersAction = action.id === 'members'}
@@ -459,6 +592,86 @@
 								{/if}
 							</div>
 					</div>
+				{/if}
+			</div>
+		</div>
+	{/if}
+
+	<!-- Search panel -->
+	{#if showSearch && !isDm}
+		<div class="border-b border-border bg-surface/50 px-4 py-3 shrink-0">
+			<div class="relative">
+				<Search size={16} class="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
+				<input
+					bind:this={searchInputRef}
+					bind:value={searchQuery}
+					onkeydown={handleSearchKeydown}
+					aria-label="Search messages"
+					placeholder="Search messages, or use from:user has:attachment before:date"
+					class="w-full pl-9 pr-20 py-2 bg-background border border-border rounded-lg text-sm text-text-primary placeholder-text-muted focus:outline-none focus:ring-2 focus:ring-primary"
+				/>
+				<button
+					onclick={() => runSearch()}
+					disabled={isSearching || !searchQuery.trim()}
+					class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-xs rounded-md bg-primary text-background hover:bg-primary-hover transition-colors disabled:opacity-50"
+				>
+					Search
+				</button>
+			</div>
+
+			<div class="mt-3 max-h-72 overflow-y-auto space-y-1">
+				{#if isSearching && searchResults.length === 0}
+					<div class="flex justify-center py-6">
+						<Spinner size="md" />
+					</div>
+				{:else if searchError}
+					<div class="flex items-center justify-between gap-3 px-2 py-3 text-sm text-error">
+						<span>{searchError}</span>
+						<button onclick={() => runSearch()} class="underline shrink-0">Retry</button>
+					</div>
+				{:else if searchResults.length === 0 && hasSearched}
+					<p class="px-2 py-3 text-sm text-text-muted">No messages found.</p>
+				{:else if searchResults.length === 0}
+					<p class="px-2 py-1 text-xs text-text-muted">
+						Searches decrypted message content. Filters: from:user, has:attachment, before:date,
+						after:date. Quote a phrase with "double quotes".
+					</p>
+				{:else}
+					{#each searchResults as result (result.id)}
+						<button
+							onclick={() => openSearchResult(result.id)}
+							class="w-full text-left px-2 py-2 rounded-lg hover:bg-surface-hover transition-colors"
+						>
+							<div class="flex items-center gap-2">
+								<Avatar user={result.author} size="sm" />
+								<span class="text-sm font-medium text-text-primary truncate">
+									{result.author?.displayName || result.author?.username || 'Unknown user'}
+								</span>
+								<span class="text-[11px] text-text-muted shrink-0">
+									{new Date(result.createdAt).toLocaleString()}
+								</span>
+							</div>
+							<p class="text-sm text-text-secondary mt-1 line-clamp-2 wrap-break-word">
+								{#each snippetParts(result.content, searchTerms(searchQuery)) as part}
+									{#if part.match}
+										<mark class="bg-primary/30 text-text-primary rounded-sm px-0.5"
+											>{part.text}</mark
+										>
+									{:else}{part.text}{/if}
+								{/each}
+							</p>
+						</button>
+					{/each}
+
+					{#if hasMoreSearch}
+						<button
+							onclick={() => runSearch(true)}
+							disabled={isSearching}
+							class="w-full py-2 text-sm text-text-muted hover:text-text-primary transition-colors disabled:opacity-50"
+						>
+							{isSearching ? 'Searching...' : 'Load more results'}
+						</button>
+					{/if}
 				{/if}
 			</div>
 		</div>

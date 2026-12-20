@@ -1030,6 +1030,20 @@ class ApiClient {
 		return result.data;
 	}
 
+	async searchMessages(
+		channelId: string,
+		options: { query: string; limit?: number; before?: string }
+	): Promise<Message[]> {
+		const params = new URLSearchParams({ q: options.query });
+		if (options.limit) params.set('limit', String(options.limit));
+		if (options.before) params.set('before', options.before);
+
+		const result = await this.request<ApiResponse<Message[]>>(
+			`/messages/channels/${channelId}/messages/search?${params}`
+		);
+		return result.data;
+	}
+
 	async sendMessage(channelId: string, data: SendMessageRequest): Promise<Message> {
 		const result = await this.request<ApiResponse<Message>>(
 			`/messages/channels/${channelId}/messages`,

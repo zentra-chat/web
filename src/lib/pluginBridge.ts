@@ -3,6 +3,8 @@
 // type, a unique ID, and a direction so the host and guest can match up
 // request/response pairs.
 
+import { PluginPermission } from '$lib/types';
+
 // Plugins send these to the host
 export type PluginRequest =
 	| { type: 'plugin:ready' }
@@ -49,44 +51,35 @@ export interface PluginMessageEnvelope {
 // list of what method names map to which permission. The host uses this to
 // validate every sdk:call before executing it.
 export const PERMISSION_METHOD_MAP: Record<string, number> = {
-	// ReadMessages = 1 << 0
-	getMessages: 1 << 0,
-	getPinnedMessages: 1 << 0,
+	getMessages: PluginPermission.ReadMessages,
+	getPinnedMessages: PluginPermission.ReadMessages,
 
-	// SendMessages = 1 << 1
-	sendMessage: 1 << 1,
-	sendTypingIndicator: 1 << 1,
+	sendMessage: PluginPermission.SendMessages,
+	sendTypingIndicator: PluginPermission.SendMessages,
 
-	// ManageMessages = 1 << 2
-	editMessage: 1 << 2,
-	deleteMessage: 1 << 2,
-	pinMessage: 1 << 2,
-	unpinMessage: 1 << 2,
+	editMessage: PluginPermission.ManageMessages,
+	deleteMessage: PluginPermission.ManageMessages,
+	pinMessage: PluginPermission.ManageMessages,
+	unpinMessage: PluginPermission.ManageMessages,
 
-	// ReadMembers = 1 << 3
-	getCommunityMembers: 1 << 3,
-	getUser: 1 << 3,
+	getCommunityMembers: PluginPermission.ReadMembers,
+	getUser: PluginPermission.ReadMembers,
 
-	// ManageMembers = 1 << 4
-	kickMember: 1 << 4,
-	banMember: 1 << 4,
-	unbanMember: 1 << 4,
+	kickMember: PluginPermission.ManageMembers,
+	banMember: PluginPermission.ManageMembers,
+	unbanMember: PluginPermission.ManageMembers,
 
-	// ReadChannels = 1 << 5
-	getChannels: 1 << 5,
-	getChannel: 1 << 5,
+	getChannels: PluginPermission.ReadChannels,
+	getChannel: PluginPermission.ReadChannels,
 
-	// ManageChannels = 1 << 6
-	createChannel: 1 << 6,
-	updateChannel: 1 << 6,
-	deleteChannel: 1 << 6,
+	createChannel: PluginPermission.ManageChannels,
+	updateChannel: PluginPermission.ManageChannels,
+	deleteChannel: PluginPermission.ManageChannels,
 
-	// ServerInfo = 1 << 9
-	getCommunity: 1 << 9,
+	getCommunity: PluginPermission.ServerInfo,
 
-	// ReactToMessages = 1 << 11
-	addReaction: 1 << 11,
-	removeReaction: 1 << 11
+	addReaction: PluginPermission.ReactToMessages,
+	removeReaction: PluginPermission.ReactToMessages
 };
 
 // Methods that are NEVER allowed through the bridge regardless of permissions.

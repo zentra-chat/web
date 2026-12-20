@@ -276,41 +276,59 @@ class ApiClient {
 		return this.refreshInFlight;
 	}
 
+	private async withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+		if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+			return navigator.locks.request('zentra_token_refresh', fn) as Promise<T>;
+		}
+		return fn();
+	}
+
 	private async performRefreshToken(): Promise<boolean> {
-		const auth = get(activeAuth);
-		const instance = get(activeInstance);
-		if (!auth || !instance) return false;
+		const startingAuth = get(activeAuth);
+		if (!startingAuth) return false;
+		const startingToken = startingAuth.refreshToken;
 
-		try {
-			const response = await fetch(`${instance.url}/api/v1/auth/refresh`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ refreshToken: auth.refreshToken })
-			});
+		return this.withRefreshLock(async () => {
+			const auth = get(activeAuth);
+			const instance = get(activeInstance);
+			if (!auth || !instance) return false;
 
-			if (!response.ok) {
-				if (response.status === 401) {
-					this.handleAuthFailure();
-				}
-				return false;
+			// Another tab rotated the token while this tab waited for the lock.
+			if (auth.refreshToken !== startingToken) {
+				return true;
 			}
 
-			const result: ApiResponse<AuthResponse> = await response.json();
-			setInstanceAuth(instance.id, {
-				instanceId: instance.id,
-				accessToken: result.data.accessToken,
-				refreshToken: result.data.refreshToken,
-				expiresAt: result.data.expiresAt,
-				user: result.data.user ?? auth.user
-			});
-			this.authFailureHandled = false;
-			this.scheduleSessionRefresh();
+			try {
+				const response = await fetch(`${instance.url}/api/v1/auth/refresh`, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ refreshToken: auth.refreshToken })
+				});
 
-			return true;
-		} catch (error) {
-			console.warn('Token refresh request failed:', error);
-			return false;
-		}
+				if (!response.ok) {
+					if (response.status === 401) {
+						this.handleAuthFailure();
+					}
+					return false;
+				}
+
+				const result: ApiResponse<AuthResponse> = await response.json();
+				setInstanceAuth(instance.id, {
+					instanceId: instance.id,
+					accessToken: result.data.accessToken,
+					refreshToken: result.data.refreshToken,
+					expiresAt: result.data.expiresAt,
+					user: result.data.user ?? auth.user
+				});
+				this.authFailureHandled = false;
+				this.scheduleSessionRefresh();
+
+				return true;
+			} catch (error) {
+				console.warn('Token refresh request failed:', error);
+				return false;
+			}
+		});
 	}
 
 	// Auth endpoints
@@ -364,8 +382,12 @@ class ApiClient {
 	}
 
 	async logout(): Promise<void> {
+		const auth = get(activeAuth);
 		try {
-			await this.request('/auth/logout', { method: 'POST' });
+			await this.request('/auth/logout', {
+				method: 'POST',
+				body: JSON.stringify({ refreshToken: auth?.refreshToken ?? '' })
+			});
 		} finally {
 			logoutFromStore({ removeSavedAccount: true });
 		}

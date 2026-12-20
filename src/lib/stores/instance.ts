@@ -51,11 +51,31 @@ function setToStorage<T>(key: string, value: T): void {
 
 // Create persistent writable store
 function persistentWritable<T>(key: string, defaultValue: T) {
-	const store = writable<T>(getFromStorage(key, defaultValue));
+	const initial = getFromStorage(key, defaultValue);
+	const store = writable<T>(initial);
+	let lastSerialized = JSON.stringify(initial);
 
 	store.subscribe((value) => {
+		const serialized = JSON.stringify(value);
+		if (serialized === lastSerialized) return;
+		lastSerialized = serialized;
 		setToStorage(key, value);
 	});
+
+	if (typeof window !== 'undefined') {
+		window.addEventListener('storage', (event) => {
+			if (event.key !== key || event.newValue === null) return;
+			try {
+				const value = JSON.parse(event.newValue) as T;
+				const serialized = JSON.stringify(value);
+				if (serialized === lastSerialized) return;
+				lastSerialized = serialized;
+				store.set(value);
+			} catch {
+				// Ignore malformed updates from other tabs.
+			}
+		});
+	}
 
 	return store;
 }

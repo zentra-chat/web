@@ -176,6 +176,7 @@ function buildSrcdoc(pluginId: string, bundleSource: string, grantedPermissions:
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src ${window.location.origin} data: blob:; connect-src 'none'; font-src 'none'; form-action 'none'; base-uri 'none';" />
 <style>
 	*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 	html, body { width: 100%; height: 100%; overflow: hidden; }

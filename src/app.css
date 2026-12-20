@@ -47,15 +47,13 @@ body {
 
 /* Interactive cursor styles */
 button:not(:disabled),
-[role='button']:not([aria-disabled='true']),
 a[href],
 summary,
 label[for] {
 	cursor: pointer;
 }
 
-button:disabled,
-[role='button'][aria-disabled='true'] {
+button:disabled {
 	cursor: not-allowed;
 }
 

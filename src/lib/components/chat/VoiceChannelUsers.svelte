@@ -28,12 +28,7 @@
 				onclick={(e) => participant.user && openProfileCard(participant.user, e)}
 			>
 				<div class="rounded-full transition-shadow duration-150 {isSpeaking ? 'ring-2 ring-success' : ''}">
-					<Avatar
-						src={participant.user?.avatarUrl || null}
-						alt={displayName}
-						size="xs"
-						status={!isSpeaking ? participant.user?.status : undefined}
-					/>
+					<Avatar src={participant.user?.avatarUrl || null} alt={displayName} size="xs" />
 				</div>
 				<span class="truncate flex-1 {isSpeaking ? 'text-success font-medium' : ''}">{displayName}</span>
 				<div class="flex items-center gap-0.5">

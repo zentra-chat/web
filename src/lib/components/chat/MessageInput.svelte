@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { Spinner, Avatar } from '$lib/components/ui';
-	import { Send, Plus, X, Smile, Paperclip } from 'lucide-svelte';
+	import { Spinner } from '$lib/components/ui';
+	import { Send, Plus, X, Smile } from 'lucide-svelte';
 	import { replyingToMessage, editingMessageId, typingUsers, setReplyingTo, setEditingMessage, addToast } from '$lib/stores/ui';
 	import { addMessage, updateMessage, messages, activeCommunityMembers, activeCommunityRoles, setRoles, activeCommunityId } from '$lib/stores/community';
 	import {
@@ -14,9 +14,19 @@
 	import { api, websocket } from '$lib/api';
 	import type { Attachment } from '$lib/types';
 	import EmojiPicker from './EmojiPicker.svelte';
+	import MessageAttachmentPreviews from './MessageAttachmentPreviews.svelte';
+	import MessageInputPopups from './MessageInputPopups.svelte';
 	import { customEmojis } from '$lib/stores/emoji';
-	import { searchEmojis as searchNativeEmojis } from '$lib/utils/emoji';
 	import { getErrorMessage } from '$lib/utils/apiError';
+	import {
+		buildEmojiResults,
+		buildMentionResults,
+		expandCustomEmojis,
+		findEmojiTrigger,
+		findMentionTrigger,
+		formatEditableContent,
+		resolveMentions
+	} from '$lib/utils/messageInput';
 	import { SvelteMap } from 'svelte/reactivity';
 
 	interface Props {
@@ -63,81 +73,31 @@
 	});
 
 	// ---- Mention autocomplete ----
-	let mentionQuery = $state<string | null>(null); // null = not active
-	let mentionStartIndex = $state(-1); // index of @ in content
+	let mentionQuery = $state<string | null>(null);
+	let mentionStartIndex = $state(-1);
 	let mentionSelectedIndex = $state(0);
 
-	const SPECIAL_MENTIONS = [
-		{ id: 'everyone', label: '@everyone', insert: '@everyone' },
-		{ id: 'here', label: '@here', insert: '@here' }
-	];
+	let isDm = $derived(!!dmConversationId);
 
-	let mentionResults = $derived.by(() => {
-		if (mentionQuery === null) return [];
-		const q = mentionQuery.toLowerCase();
-
-		if (isDm) {
-			const participants = $activeDmConversation?.participants ?? [];
-			return participants
-				.filter((participant) => participant.id !== $currentUserId)
-				.filter((participant) => {
-					const displayName = (participant.displayName ?? '').toLowerCase();
-					const username = participant.username.toLowerCase();
-					return displayName.includes(q) || username.includes(q);
+	let mentionResults = $derived(
+		mentionQuery === null
+			? []
+			: buildMentionResults(mentionQuery, {
+					isDm,
+					participants: $activeDmConversation?.participants ?? [],
+					currentUserId: $currentUserId,
+					roles: $activeCommunityRoles,
+					members: $activeCommunityMembers
 				})
-				.slice(0, 10)
-				.map((participant) => ({
-					id: participant.id,
-					label: `@${participant.displayName ?? participant.username}`,
-					insert: `<@${participant.id}>`,
-					type: 'member' as const,
-					user: participant
-				}));
-		}
-
-		const specials = SPECIAL_MENTIONS.filter((s) => s.label.includes(q))
-			.map((s) => ({ ...s, type: 'special' as const, user: null }));
-
-		const roles = $activeCommunityRoles
-			.filter((r) => r.name.toLowerCase().includes(q))
-			.slice(0, 5)
-			.map((r) => ({
-				id: r.id,
-				label: `@${r.name}`,
-				insert: `<@&${r.id}>`,
-				type: 'role' as const,
-				user: null
-			}));
-
-		const members = $activeCommunityMembers
-			.filter((m) => {
-				const name = (m.nickname ?? m.user?.displayName ?? m.user?.username ?? '').toLowerCase();
-				const uname = (m.user?.username ?? '').toLowerCase();
-				return name.includes(q) || uname.includes(q);
-			})
-			.slice(0, 10)
-			.map((m) => ({
-				id: m.userId,
-				label: `@${m.nickname ?? m.user?.displayName ?? m.user?.username ?? m.userId.slice(0, 8)}`,
-				insert: `<@${m.userId}>`,
-				type: 'member' as const,
-				user: m.user ?? null
-			}));
-
-		return [...specials, ...roles, ...members].slice(0, 12);
-	});
+	);
 
 	function detectMention() {
 		const el = textareaRef;
 		if (!el) return;
-		const cursor = el.selectionStart;
-		const before = content.slice(0, cursor);
-
-		// Find the most recent @ that isn't part of a completed mention
-		const atMatch = before.match(/(?:^|[\s\n])@(\w*)$/);
-		if (atMatch) {
-			mentionQuery = atMatch[1];
-			mentionStartIndex = before.lastIndexOf('@');
+		const trigger = findMentionTrigger(content.slice(0, el.selectionStart));
+		if (trigger) {
+			mentionQuery = trigger.query;
+			mentionStartIndex = trigger.startIndex;
 			mentionSelectedIndex = 0;
 		} else {
 			closeMention();
@@ -159,7 +119,6 @@
 		content = before + label + ' ' + after;
 		resizeTextarea();
 		closeMention();
-		// Re-focus and position
 		const newCursor = before.length + label.length + 1;
 		requestAnimationFrame(() => {
 			el.focus();
@@ -167,89 +126,22 @@
 		});
 	}
 
-	function resolveMentions(text: string): string {
-		if (!text.includes('@')) return text;
-
-		const lookup = new Map<string, string>();
-
-		lookup.set('@everyone', '@everyone');
-		lookup.set('@here', '@here');
-
-		if (isDm) {
-			const participants = $activeDmConversation?.participants ?? [];
-			for (const p of participants) {
-				if (p.id === $currentUserId) continue;
-				const name = p.displayName ?? p.username;
-				if (name) lookup.set(`@${name}`, `<@${p.id}>`);
-			}
-		} else {
-			for (const role of $activeCommunityRoles) {
-				lookup.set(`@${role.name}`, `<@&${role.id}>`);
-			}
-			for (const member of $activeCommunityMembers) {
-				const name = member.nickname ?? member.user?.displayName ?? member.user?.username;
-				if (name) lookup.set(`@${name}`, `<@${member.userId}>`);
-			}
-		}
-
-		const sorted = [...lookup.entries()].sort((a, b) => b[0].length - a[0].length);
-
-		let result = text;
-		for (const [label, insert] of sorted) {
-			const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-			result = result.replace(new RegExp(`(?<=^|[\\s])${escaped}(?=$|[\\s.,!?;:])`, 'g'), insert);
-		}
-		return result;
-	}
-
 	// ---- Emoji shortcode autocomplete ----
 	let emojiQuery = $state<string | null>(null);
 	let emojiStartIndex = $state(-1);
 	let emojiSelectedIndex = $state(0);
 
-	let emojiResults = $derived.by(() => {
-		if (emojiQuery === null || emojiQuery.length < 2) return [];
-		const q = emojiQuery.toLowerCase();
-
-		// Custom emojis matching the query, insert as :name: shortcode (expanded on send)
-		const customs = $customEmojis
-			.filter((e) => e.name.toLowerCase().includes(q))
-			.slice(0, 8)
-			.map((e) => ({
-				id: `custom-${e.id}`,
-				label: `:${e.name}:`,
-				insert: `:${e.name}:`,
-				imageUrl: e.imageUrl,
-				native: undefined as string | undefined,
-				type: 'custom' as const
-			}));
-
-		// Native emojis matching the query
-		const natives = searchNativeEmojis(q)
-			.slice(0, 8)
-			.map((e) => ({
-				id: `native-${e.id}`,
-				label: `:${e.id}:`,
-				insert: e.native,
-				imageUrl: undefined as string | undefined,
-				native: e.native,
-				type: 'native' as const
-			}));
-
-		return [...customs, ...natives].slice(0, 10);
-	});
+	let emojiResults = $derived(
+		emojiQuery === null || emojiQuery.length < 2 ? [] : buildEmojiResults(emojiQuery, $customEmojis)
+	);
 
 	function detectEmoji() {
 		const el = textareaRef;
 		if (!el) return;
-		const cursor = el.selectionStart;
-		const before = content.slice(0, cursor);
-
-		// Match :word at the end (must start after whitespace or start of line)
-		const colonMatch = before.match(/(?:^|[\s\n]):([a-zA-Z0-9_+-]{2,})$/);
-		if (colonMatch) {
-			emojiQuery = colonMatch[1];
-			emojiStartIndex = before.lastIndexOf(':');
+		const trigger = findEmojiTrigger(content.slice(0, el.selectionStart));
+		if (trigger) {
+			emojiQuery = trigger.query;
+			emojiStartIndex = trigger.startIndex;
 			emojiSelectedIndex = 0;
 		} else {
 			closeEmoji();
@@ -284,8 +176,6 @@
 		detectEmoji();
 	}
 
-
-	let isDm = $derived(!!dmConversationId);
 	let typingInChannel = $derived.by(() => {
 		const activeId = dmConversationId || channelId;
 		if (!activeId) return [];
@@ -318,42 +208,25 @@
 	// Load content when editing, convert stored tokens back to human-readable form
 	$effect(() => {
 		if (editingMessage) {
-			content = (editingMessage.content || '')
-				// Expand custom emoji wire format <:name:UUID> back to :name:
-				.replace(/<:([a-zA-Z0-9_+-]{2,32}):([0-9a-f-]{36})>/gi, (_, name) => `:${name}:`)
-				// Expand role mention wire format <@&UUID> back to @rolename
-				.replace(/<@&([0-9a-f-]{36})>/gi, (_, id) => {
-					const role = $activeCommunityRoles.find((r) => r.id === id);
-					return `@${role?.name ?? id.slice(0, 8)}`;
-				})
-				// Expand user mention wire format <@UUID> back to @name
-				.replace(/<@([0-9a-f-]{36})>/gi, (_, id) => {
-					const member = $activeCommunityMembers.find((m) => m.userId === id);
-					if (member) {
-						return `@${member.nickname ?? member.user?.displayName ?? member.user?.username ?? id.slice(0, 8)}`;
-					}
-					const participant = $activeDmConversation?.participants.find((p) => p.id === id);
-					return `@${participant?.displayName ?? participant?.username ?? id.slice(0, 8)}`;
-				});
+			content = formatEditableContent(editingMessage.content || '', {
+				roles: $activeCommunityRoles,
+				members: $activeCommunityMembers,
+				participants: $activeDmConversation?.participants ?? []
+			});
 			resizeTextarea();
 			textareaRef?.focus();
 		}
 	});
 
 	async function handleSubmit() {
-		// Resolve @displayName / @rolename back to raw mention tokens
-		const mentionResolved = resolveMentions(content);
-
-		// Expand :customEmojiName: shortcodes to their wire format <:name:UUID>
-		// This handles both autocomplete insertions and manually typed :name: tokens
-		const expandedContent = mentionResolved.replace(
-			/:([a-zA-Z0-9_+-]{2,32}):/g,
-			(match, name) => {
-				const emoji = customEmojiByName.get(name.toLowerCase());
-				return emoji ? `<:${emoji.name}:${emoji.id}>` : match;
-			}
-		);
-		const trimmedContent = expandedContent.trim();
+		const mentionResolved = resolveMentions(content, {
+			isDm,
+			participants: $activeDmConversation?.participants ?? [],
+			currentUserId: $currentUserId,
+			roles: $activeCommunityRoles,
+			members: $activeCommunityMembers
+		});
+		const trimmedContent = expandCustomEmojis(mentionResolved, customEmojiByName).trim();
 		if (!trimmedContent && attachments.length === 0) return;
 		if (isSending) return;
 
@@ -594,14 +467,6 @@
 		resetTextareaSize();
 	}
 
-	function isVideoFile(file: File): boolean {
-		return file.type.toLowerCase().startsWith('video/');
-	}
-
-	function isAudioFile(file: File): boolean {
-		return file.type.toLowerCase().startsWith('audio/');
-	}
-
 	// Auto-focus message input when typing anywhere
 	$effect(() => {
 		resizeTextarea();
@@ -750,132 +615,25 @@
 		</div>
 	{/if}
 
-	<!-- Attachments preview -->
-	{#if attachments.length > 0}
-		<div class="flex flex-wrap gap-2 px-4 py-2 bg-surface {$replyingToMessage || $editingMessageId ? '' : 'rounded-t-lg'} border border-b-0 border-border">
-			{#each attachments as file, index (file.name + ':' + file.size + ':' + file.lastModified)}
-				<div class="relative group">
-					{#if file.type.startsWith('image/')}
-						<div class="w-20 h-20 rounded bg-surface-hover overflow-hidden">
-							<img
-								src={URL.createObjectURL(file)}
-								alt={file.name}
-								class="w-full h-full object-cover"
-							/>
-						</div>
-					{:else if isVideoFile(file)}
-						<div class="w-36 h-20 rounded bg-surface-hover overflow-hidden border border-border">
-							<video
-								src={URL.createObjectURL(file)}
-								class="w-full h-full object-cover"
-								muted
-								playsinline
-								preload="metadata"
-							>
-								<track kind="captions" />
-							</video>
-						</div>
-					{:else if isAudioFile(file)}
-						<div class="w-48 h-20 rounded bg-surface-hover border border-border px-2 py-1 flex flex-col justify-center gap-1">
-							<div class="flex items-center gap-2 min-w-0">
-								<Paperclip size={16} class="text-text-muted shrink-0" />
-								<span class="text-[10px] text-text-muted truncate">{file.name}</span>
-							</div>
-							<audio src={URL.createObjectURL(file)} controls preload="metadata" class="w-full h-7"></audio>
-						</div>
-					{:else}
-						<div class="w-20 h-20 rounded bg-surface-hover flex flex-col items-center justify-center p-2">
-							<Paperclip size={20} class="text-text-muted mb-1" />
-							<span class="text-[10px] text-text-muted truncate w-full text-center">{file.name}</span>
-						</div>
-					{/if}
-					<div class="absolute bottom-1 left-1 right-1 flex justify-between items-center gap-1">
-						<span class="text-[9px] text-text-muted bg-surface/80 px-1 rounded truncate max-w-[60%]">{file.name}</span>
-						<span class="text-[9px] text-text-muted bg-surface/80 px-1 rounded shrink-0">
-							{file.size < 1024 * 1024
-								? (file.size / 1024).toFixed(0) + ' KB'
-								: (file.size / (1024 * 1024)).toFixed(1) + ' MB'}
-						</span>
-					</div>
-					<button
-						onclick={() => removeAttachment(index)}
-						class="absolute -top-1 -right-1 w-5 h-5 bg-error text-white rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-						aria-label="Remove attachment"
-					>
-						<X size={12} />
-					</button>
-				</div>
-			{/each}
-		</div>
-	{/if}
+	<MessageAttachmentPreviews
+		{attachments}
+		roundedTop={!$replyingToMessage && !$editingMessageId}
+		onRemove={removeAttachment}
+	/>
 
 	<!-- Input area -->
 	<div class="relative flex items-center gap-2 bg-surface {$replyingToMessage || $editingMessageId || attachments.length > 0 ? 'rounded-b-lg border-t-0' : 'rounded-lg'} border border-border">
-		<!-- Mention autocomplete popup -->
-		{#if mentionQuery !== null && mentionResults.length > 0}
-			<div
-				class="absolute bottom-full left-0 right-0 mb-1 bg-surface border border-border rounded-lg shadow-xl z-50 overflow-hidden"
-				role="listbox"
-				aria-label="Mention suggestions"
-			>
-				{#each mentionResults as result, i (result.id)}
-					{#if !isDm && (i === 0 || result.type !== mentionResults[i - 1].type)}
-						<div class="px-3 py-1.5 text-xs font-semibold text-text-muted border-b border-border">
-							{#if result.type === 'special'}
-								Suggestions
-							{:else if result.type === 'role'}
-								Roles
-							{:else if result.type === 'member'}
-								Members
-							{/if}
-						</div>
-					{/if}
-					<button
-						onclick={() => insertMention(result.label)}
-						class="w-full flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-surface-hover transition-colors
-						{i === mentionSelectedIndex ? 'bg-surface-hover text-text-primary' : 'text-text-secondary'}"
-						role="option"
-						aria-selected={i === mentionSelectedIndex}
-					>
-						{#if result.type === 'member' && result.user}
-							<Avatar user={result.user} size="xs" />
-						{:else if result.type === 'role'}
-							<div class="w-6 h-6 rounded-full bg-primary/10 flex items-center justify-center text-xs text-primary font-medium shrink-0">
-								@
-							</div>
-						{/if}
-						<span class="font-medium">{result.label}</span>
-					</button>
-				{/each}
-			</div>
-		{/if}
-
-		<!-- Emoji shortcode autocomplete popup -->
-		{#if emojiQuery !== null && emojiResults.length > 0}
-			<div
-				class="absolute bottom-full left-0 right-0 mb-1 bg-surface border border-border rounded-lg shadow-xl z-50 overflow-hidden"
-				role="listbox"
-				aria-label="Emoji suggestions"
-			>
-				<div class="px-3 py-1.5 text-xs text-text-muted border-b border-border">Emojis matching :{emojiQuery}</div>
-				{#each emojiResults as result, i (result.id)}
-					<button
-						onclick={() => insertEmoji(result.insert)}
-						class="w-full flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-surface-hover transition-colors
-						{i === emojiSelectedIndex ? 'bg-surface-hover text-text-primary' : 'text-text-secondary'}"
-						role="option"
-						aria-selected={i === emojiSelectedIndex}
-					>
-						{#if result.type === 'custom'}
-							<img src={result.imageUrl} alt={result.label} class="w-5 h-5 object-contain" />
-						{:else}
-							<span class="text-lg leading-none">{result.native}</span>
-						{/if}
-						<span class="font-medium">{result.label}</span>
-					</button>
-				{/each}
-			</div>
-		{/if}
+		<MessageInputPopups
+			{mentionQuery}
+			{mentionResults}
+			{mentionSelectedIndex}
+			{emojiQuery}
+			{emojiResults}
+			{emojiSelectedIndex}
+			{isDm}
+			onInsertMention={insertMention}
+			onInsertEmoji={insertEmoji}
+		/>
 
 		<input
 			bind:this={fileInputRef}

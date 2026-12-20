@@ -9,7 +9,7 @@ import type {
 	Role
 } from '$lib/types';
 import { api } from '$lib/api';
-import { activeInstance } from './instance';
+import { activeInstance, currentUserId } from './instance';
 import { clearReplyingTo } from './ui';
 
 const LAST_CHANNEL_KEY = 'zentra_last_channel';
@@ -393,6 +393,7 @@ export function addMessageReaction(
 	userId: string,
 	emoji: string
 ): void {
+	const isOwnReaction = userId === get(currentUserId);
 	messagesCache.update((cache) => {
 		const channelMsgs = cache[channelId];
 		if (!channelMsgs) return cache;
@@ -406,20 +407,20 @@ export function addMessageReaction(
 				const existingIndex = reactions.findIndex((r) => r.emoji === emoji);
 
 				if (existingIndex !== -1) {
-					const r = reactions[existingIndex];
-					// Only increment if we haven't already reacted
-					if (!r.reacted) {
-						reactions[existingIndex] = {
-							...r,
-							count: r.count + 1,
-							reacted: true
-						};
+					const reaction = reactions[existingIndex];
+					if (isOwnReaction && reaction.reacted) {
+						return m;
 					}
+					reactions[existingIndex] = {
+						...reaction,
+						count: reaction.count + 1,
+						reacted: reaction.reacted || isOwnReaction
+					};
 				} else {
 					reactions.push({
 						emoji,
 						count: 1,
-						reacted: true
+						reacted: isOwnReaction
 					});
 				}
 
@@ -435,6 +436,7 @@ export function removeMessageReaction(
 	userId: string,
 	emoji: string
 ): void {
+	const isOwnReaction = userId === get(currentUserId);
 	messagesCache.update((cache) => {
 		const channelMsgs = cache[channelId];
 		if (!channelMsgs) return cache;
@@ -447,15 +449,12 @@ export function removeMessageReaction(
 				const reactions = (m.reactions || [])
 					.map((r) => {
 						if (r.emoji !== emoji) return r;
-						// Only decrement if we had already reacted
-						if (r.reacted) {
-							return {
-								...r,
-								count: Math.max(0, r.count - 1),
-								reacted: false
-							};
-						}
-						return r;
+						if (r.count <= 0) return r;
+						return {
+							...r,
+							count: r.count - 1,
+							reacted: isOwnReaction ? false : r.reacted
+						};
 					})
 					.filter((r) => r.count > 0);
 

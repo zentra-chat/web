@@ -4,6 +4,7 @@ import { api } from '$lib/api';
 import { currentUserId } from '$lib/stores/instance';
 import { addToast } from '$lib/stores/ui';
 import type {
+	IceServer,
 	VoiceState,
 	VoiceJoinEvent,
 	VoiceLeaveEvent,
@@ -11,11 +12,27 @@ import type {
 	VoiceSignalEvent
 } from '$lib/types';
 
-// ICE servers for WebRTC (using public STUN servers)
+// Fallback ICE servers for WebRTC when the instance has no TURN configuration
 const ICE_SERVERS: RTCIceServer[] = [
 	{ urls: 'stun:stun.l.google.com:19302' },
 	{ urls: 'stun:stun1.l.google.com:19302' }
 ];
+
+let activeIceServers: RTCIceServer[] = ICE_SERVERS;
+
+async function loadIceServers(): Promise<RTCIceServer[]> {
+	try {
+		const servers = await api.getIceServers();
+		if (servers.length === 0) return ICE_SERVERS;
+		return servers.map((server: IceServer) => ({
+			urls: server.urls,
+			username: server.username,
+			credential: server.credential
+		}));
+	} catch {
+		return ICE_SERVERS;
+	}
+}
 
 // Voice connection state
 export type VoiceConnectionState = 'disconnected' | 'connecting' | 'connected';
@@ -62,10 +79,10 @@ const makingOffers = new Map<string, boolean>();
 // Buffered ICE candidates for peers that don't have a connection yet
 const pendingIceCandidates = new Map<string, RTCIceCandidateInit[]>();
 
-// Audio analysers for speaking detection (userId -> { analyser, interval })
+// Audio analysers for speaking detection (userId -> { analyser, interval, context })
 const audioAnalysers = new Map<
 	string,
-	{ analyser: AnalyserNode; interval: ReturnType<typeof setInterval> }
+	{ analyser: AnalyserNode; interval: ReturnType<typeof setInterval>; context: AudioContext }
 >();
 
 // Local media streams
@@ -207,7 +224,7 @@ function createPeerConnection(userId: string, channelId: string, initiator: bool
 		peerConnections.get(userId)?.close();
 	}
 
-	const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+	const pc = new RTCPeerConnection({ iceServers: activeIceServers });
 	peerConnections.set(userId, pc);
 	makingOffers.set(userId, false);
 
@@ -563,21 +580,25 @@ export async function joinVoiceChannel(channelId: string) {
 	voiceConnectionState.set('connecting');
 
 	try {
-		// Get microphone access
-		const stream = await navigator.mediaDevices.getUserMedia({
-			audio: {
-				echoCancellation: true,
-				noiseSuppression: true,
-				autoGainControl: true
-			},
-			video: false
-		});
+		// Get microphone access and instance ICE configuration
+		const [stream, iceServers] = await Promise.all([
+			navigator.mediaDevices.getUserMedia({
+				audio: {
+					echoCancellation: true,
+					noiseSuppression: true,
+					autoGainControl: true
+				},
+				video: false
+			}),
+			loadIceServers()
+		]);
 
 		if (attemptId != joinAttemptCounter) {
 			stream.getTracks().forEach((track) => track.stop());
 			return;
 		}
 
+		activeIceServers = iceServers;
 		localStream = stream;
 
 		// Set up listeners before sending join so we catch the server's response
@@ -1019,8 +1040,9 @@ const SPEAKING_CHECK_INTERVAL = 80; // ms
 function startSpeakingDetection(userId: string, stream: MediaStream) {
 	stopSpeakingDetection(userId);
 
+	let ctx: AudioContext | null = null;
 	try {
-		const ctx = new AudioContext();
+		ctx = new AudioContext();
 		const source = ctx.createMediaStreamSource(stream);
 		const analyser = ctx.createAnalyser();
 		analyser.fftSize = 256;
@@ -1046,9 +1068,11 @@ function startSpeakingDetection(userId: string, stream: MediaStream) {
 			}
 		}, SPEAKING_CHECK_INTERVAL);
 
-		audioAnalysers.set(userId, { analyser, interval });
+		audioAnalysers.set(userId, { analyser, interval, context: ctx });
 	} catch {
-		// AudioContext not available, skip speaking detection
+		if (ctx) {
+			void ctx.close().catch(() => {});
+		}
 	}
 }
 
@@ -1060,10 +1084,12 @@ function startLocalSpeakingDetection() {
 
 	stopSpeakingDetection(myId);
 
+	let ctx: AudioContext | null = null;
 	try {
-		localAudioContext = new AudioContext();
-		const source = localAudioContext.createMediaStreamSource(localStream);
-		const analyser = localAudioContext.createAnalyser();
+		ctx = new AudioContext();
+		localAudioContext = ctx;
+		const source = ctx.createMediaStreamSource(localStream);
+		const analyser = ctx.createAnalyser();
 		analyser.fftSize = 256;
 		analyser.smoothingTimeConstant = 0.5;
 		source.connect(analyser);
@@ -1095,9 +1121,14 @@ function startLocalSpeakingDetection() {
 			}
 		}, SPEAKING_CHECK_INTERVAL);
 
-		audioAnalysers.set(myId, { analyser, interval });
+		audioAnalysers.set(myId, { analyser, interval, context: ctx });
 	} catch {
-		// AudioContext not available
+		if (ctx) {
+			void ctx.close().catch(() => {});
+			if (localAudioContext === ctx) {
+				localAudioContext = null;
+			}
+		}
 	}
 }
 
@@ -1105,6 +1136,10 @@ function stopSpeakingDetection(userId: string) {
 	const entry = audioAnalysers.get(userId);
 	if (entry) {
 		clearInterval(entry.interval);
+		void entry.context.close().catch(() => {});
+		if (localAudioContext === entry.context) {
+			localAudioContext = null;
+		}
 		audioAnalysers.delete(userId);
 	}
 	speakingUsers.update((s) => {

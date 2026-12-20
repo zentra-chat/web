@@ -125,6 +125,7 @@ export function addDmMessageReaction(
 	userId: string,
 	emoji: string
 ): void {
+	const isOwnReaction = userId === get(currentUserId);
 	dmMessagesCache.update((cache) => {
 		const convoMessages = cache[conversationId];
 		if (!convoMessages) return cache;
@@ -138,19 +139,20 @@ export function addDmMessageReaction(
 				const existingIndex = reactions.findIndex((r) => r.emoji === emoji);
 
 				if (existingIndex !== -1) {
-					const r = reactions[existingIndex];
-					if (!r.reacted) {
-						reactions[existingIndex] = {
-							...r,
-							count: r.count + 1,
-							reacted: true
-						};
+					const reaction = reactions[existingIndex];
+					if (isOwnReaction && reaction.reacted) {
+						return m;
 					}
+					reactions[existingIndex] = {
+						...reaction,
+						count: reaction.count + 1,
+						reacted: reaction.reacted || isOwnReaction
+					};
 				} else {
 					reactions.push({
 						emoji,
 						count: 1,
-						reacted: true
+						reacted: isOwnReaction
 					});
 				}
 
@@ -166,6 +168,7 @@ export function removeDmMessageReaction(
 	userId: string,
 	emoji: string
 ): void {
+	const isOwnReaction = userId === get(currentUserId);
 	dmMessagesCache.update((cache) => {
 		const convoMessages = cache[conversationId];
 		if (!convoMessages) return cache;
@@ -178,14 +181,12 @@ export function removeDmMessageReaction(
 				const reactions = (m.reactions || [])
 					.map((r) => {
 						if (r.emoji !== emoji) return r;
-						if (r.reacted) {
-							return {
-								...r,
-								count: Math.max(0, r.count - 1),
-								reacted: false
-							};
-						}
-						return r;
+						if (r.count <= 0) return r;
+						return {
+							...r,
+							count: r.count - 1,
+							reacted: isOwnReaction ? false : r.reacted
+						};
 					})
 					.filter((r) => r.count > 0);
 

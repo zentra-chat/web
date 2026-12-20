@@ -147,6 +147,8 @@
 		const streamId = dmConversationId || channelId;
 		if (!streamId) return;
 
+		const isStale = () => (dmConversationId || channelId) !== streamId;
+
 		isLoading = true;
 		error = null;
 
@@ -154,11 +156,13 @@
 			const msgs = dmConversationId
 				? await api.getDmMessages(dmConversationId)
 				: await api.getMessages(channelId as string);
+			if (isStale()) return;
 			const reversedMsgs = msgs ? [...msgs].reverse() : [];
 			if (dmConversationId) {
 				setDmMessages(dmConversationId, reversedMsgs);
 				clearDmUnread(dmConversationId);
 				await api.markDmRead(dmConversationId);
+				if (isStale()) return;
 			} else if (channelId) {
 				setMessages(channelId, reversedMsgs);
 			}
@@ -170,16 +174,18 @@
 				pendingMessageId.set(null);
 				// Wait for DOM to render, then jump to the message
 				await tick();
+				if (isStale()) return;
 				jumpToMessage(pendingId);
 				return;
 			}
 
 			await forceScrollToBottom();
 		} catch (err) {
+			if (isStale()) return;
 			error = getErrorMessage(err, 'Failed to load messages');
 			console.error('Failed to load messages:', err);
 		} finally {
-			isLoading = false;
+			if (!isStale()) isLoading = false;
 		}
 	}
 
@@ -187,6 +193,8 @@
 		if (!hasMore || isLoadingMore || channelMessages.length === 0) return;
 		const streamId = dmConversationId || channelId;
 		if (!streamId) return;
+
+		const isStale = () => (dmConversationId || channelId) !== streamId;
 
 		isLoadingMore = true;
 		const oldestMessage = channelMessages[0];
@@ -202,6 +210,7 @@
 					before: oldestMessage.id,
 					limit: 50
 				});
+			if (isStale()) return;
 
 			if (msgs && msgs.length > 0) {
 				const reversedMsgs = [...msgs].reverse();
@@ -214,6 +223,7 @@
 
 				// Maintain scroll position
 				await tick();
+				if (isStale()) return;
 				if (containerRef) {
 					containerRef.scrollTop = containerRef.scrollHeight - prevScrollHeight;
 				}
@@ -221,10 +231,11 @@
 				hasMore = false;
 			}
 		} catch (err) {
+			if (isStale()) return;
 			console.error('Failed to load more messages:', err);
 			addToast({ type: 'error', message: getErrorMessage(err, 'Failed to load more messages') });
 		} finally {
-			isLoadingMore = false;
+			if (!isStale()) isLoadingMore = false;
 		}
 	}
 

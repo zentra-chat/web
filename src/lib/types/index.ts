@@ -196,6 +196,12 @@ export interface ChannelCategory {
 }
 
 // Voice types
+export interface IceServer {
+	urls: string[];
+	username?: string;
+	credential?: string;
+}
+
 export interface VoiceState {
 	id: string;
 	channelId: string;

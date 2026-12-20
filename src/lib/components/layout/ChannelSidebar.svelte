@@ -13,9 +13,9 @@
 	} from 'lucide-svelte';
 	import { Tooltip, Button, Modal, Input } from '$lib/components/ui';
 	import ChannelSettingsModal from '$lib/components/community/ChannelSettingsModal.svelte';
-	import VoiceChannelUsers from '$lib/components/chat/VoiceChannelUsers.svelte';
+	import ChannelRow from './ChannelRow.svelte';
+	import { ChannelDragController } from './channelDrag.svelte';
 	import VoiceCallOverlay from '$lib/components/chat/VoiceCallOverlay.svelte';
-	import { getChannelIcon } from '$lib/channelTypes';
 import {
 	activeCommunity,
 	activeCommunityMembers,
@@ -57,34 +57,6 @@ import {
 		| null
 	>(null);
 	let isLoading = $state(false);
-	let draggedChannelId = $state<string | null>(null);
-	let dragOverPosition = $state<{ channelId: string; position: 'above' | 'below' } | null>(null);
-	let isReorderingChannels = $state(false);
-	let draggedCategoryId = $state<string | null>(null);
-	let dragOverCategoryId = $state<string | null>(null);
-	let isReorderingCategories = $state(false);
-
-	async function handleChannelDropOnCategory(event: DragEvent, targetCategoryId: string) {
-		event.preventDefault();
-		const sourceChannelId = draggedChannelId;
-		draggedChannelId = null;
-		dragOverPosition = null;
-
-		if (!sourceChannelId || !$activeCommunity) return;
-
-		const channel = $activeCommunityChannels.find((c) => c.id === sourceChannelId);
-		if (!channel) return;
-
-		if (channel.categoryId === targetCategoryId) return;
-
-		try {
-			await api.updateChannel(sourceChannelId, { categoryId: targetCategoryId });
-			await loadChannelsAndCategories();
-		} catch (err: unknown) {
-			console.error('Failed to move channel to folder:', err);
-			addToast({ type: 'error', message: getErrorMessage(err, 'Failed to move channel to folder') });
-		}
-	}
 	let renameModal = $state<
 		| {
 			type: 'channel' | 'category';
@@ -115,6 +87,10 @@ import {
 	let myMember = $derived.by(() => $activeCommunityMembers.find((m) => m.userId === $currentUserId) || null);
 	let isOwner = $derived(Boolean($activeCommunity && $activeCommunity.ownerId === $currentUserId));
 	let canManageChannels = $derived(isOwner || memberHasPermission(myMember, Permission.ManageChannels));
+	const channelDrag = new ChannelDragController(
+		() => canManageChannels,
+		() => loadChannelsAndCategories()
+	);
 	let canOpenCommunitySettings = $derived(
 		isOwner ||
 		memberHasPermission(myMember, Permission.ManageCommunity) ||
@@ -182,32 +158,38 @@ import {
 	});
 
 	async function loadChannelsAndCategories() {
-		if (!$activeCommunity) return;
+		const community = $activeCommunity;
+		if (!community) return;
+		const communityId = community.id;
+		const isStale = () => $activeCommunity?.id !== communityId;
 
 		isLoading = true;
 		try {
 			const [channels, categories, unreadData] = await Promise.all([
-				api.getChannels($activeCommunity.id),
-				api.getCategories($activeCommunity.id),
-				api.getChannelUnreadCounts($activeCommunity.id)
+				api.getChannels(communityId),
+				api.getCategories(communityId),
+				api.getChannelUnreadCounts(communityId)
 			]);
-			setChannels($activeCommunity.id, channels);
-			setCategories($activeCommunity.id, categories);
+			if (isStale()) return;
+			setChannels(communityId, channels);
+			setCategories(communityId, categories);
 			setUnreadCounts(unreadData.unread);
 			setMentionCounts(unreadData.mentions);
 
 			// Load voice states for voice channels in parallel
 			const voiceChannels = channels.filter((c) => c.type === 'voice');
 			await Promise.all(voiceChannels.map((vc) => loadVoiceStates(vc.id)));
+			if (isStale()) return;
 
 			// Select first channel if none selected
 			if (!$activeChannelId && channels.length > 0) {
 				selectChannel(channels[0].id);
 			}
 		} catch (err) {
+			if (isStale()) return;
 			console.error('Failed to load channels:', err);
 		} finally {
-			isLoading = false;
+			if (!isStale()) isLoading = false;
 		}
 	}
 
@@ -216,7 +198,7 @@ import {
 	}
 
 	function handleChannelClick(channel: Channel) {
-		if (isReorderingChannels) return;
+		if (channelDrag.isReorderingChannels) return;
 		if (channel.type === 'voice') {
 			// Select the channel to show the voice view, and join if not already in
 			selectChannel(channel.id);
@@ -224,155 +206,6 @@ import {
 			return;
 		}
 		selectChannel(channel.id);
-	}
-
-	function handleChannelDragStart(event: DragEvent, channelId: string) {
-		if (!canManageChannels || isReorderingChannels) return;
-		draggedChannelId = channelId;
-		if (event.dataTransfer) {
-			event.dataTransfer.effectAllowed = 'move';
-			event.dataTransfer.setData('text/plain', channelId);
-		}
-	}
-
-	function handleChannelDragOver(event: DragEvent, channelId: string) {
-		if (!draggedChannelId || draggedChannelId === channelId) return;
-		event.preventDefault();
-
-		const element = event.currentTarget as HTMLElement;
-		const rect = element.getBoundingClientRect();
-		const midY = rect.top + rect.height / 2;
-		const position = event.clientY < midY ? 'above' : 'below';
-		dragOverPosition = { channelId, position };
-	}
-
-	function handleChannelDragLeave() {
-		dragOverPosition = null;
-	}
-
-	async function handleChannelDrop(event: DragEvent, targetChannelId: string) {
-		event.preventDefault();
-		const sourceChannelId = draggedChannelId;
-		const sourcePosition = dragOverPosition?.position || 'below';
-		draggedChannelId = null;
-		dragOverPosition = null;
-
-		if (!sourceChannelId || sourceChannelId === targetChannelId || !$activeCommunity) {
-			return;
-		}
-
-		const targetChannel = $activeCommunityChannels.find((c) => c.id === targetChannelId);
-		if (!targetChannel) return;
-
-		const sourceChannel = $activeCommunityChannels.find((c) => c.id === sourceChannelId);
-		if (!sourceChannel) return;
-
-		const targetCategoryId = targetChannel.categoryId || null;
-
-		if (sourceChannel.categoryId !== targetCategoryId && (sourceChannel.categoryId || null) !== targetCategoryId) {
-			try {
-				await api.updateChannel(sourceChannelId, { categoryId: targetCategoryId });
-			} catch (err: unknown) {
-				console.error('Failed to move channel to folder:', err);
-				addToast({ type: 'error', message: getErrorMessage(err, 'Failed to move channel to folder') });
-				return;
-			}
-		}
-
-		const orderedIds = [...$activeCommunityChannels]
-			.sort((a, b) => a.position - b.position)
-			.map((channel) => channel.id);
-
-		let sourceIndex = orderedIds.indexOf(sourceChannelId);
-		let targetIndex = orderedIds.indexOf(targetChannelId);
-		if (sourceIndex < 0 || targetIndex < 0) {
-			return;
-		}
-
-		orderedIds.splice(sourceIndex, 1);
-		if (sourcePosition === 'above') {
-			orderedIds.splice(targetIndex, 0, sourceChannelId);
-		} else {
-			orderedIds.splice(targetIndex + 1, 0, sourceChannelId);
-		}
-
-		isReorderingChannels = true;
-		try {
-			await api.reorderChannels($activeCommunity.id, orderedIds);
-			await loadChannelsAndCategories();
-		} catch (err: unknown) {
-			console.error('Failed to reorder channels:', err);
-			addToast({ type: 'error', message: getErrorMessage(err, 'Failed to reorder channels') });
-		} finally {
-			isReorderingChannels = false;
-		}
-	}
-
-	function handleChannelDragEnd() {
-		draggedChannelId = null;
-		dragOverPosition = null;
-	}
-
-	function handleCategoryDragStart(event: DragEvent, categoryId: string) {
-		if (!canManageChannels || isReorderingCategories) return;
-		draggedCategoryId = categoryId;
-		dragOverCategoryId = categoryId;
-		if (event.dataTransfer) {
-			event.dataTransfer.effectAllowed = 'move';
-			event.dataTransfer.setData('text/plain', categoryId);
-		}
-	}
-
-	function handleCategoryDragOver(event: DragEvent, categoryId: string) {
-		if (!draggedCategoryId || draggedCategoryId === categoryId) return;
-		event.preventDefault();
-		dragOverCategoryId = categoryId;
-	}
-
-	function handleCategoryDragLeave(categoryId: string) {
-		if (dragOverCategoryId === categoryId) {
-			dragOverCategoryId = null;
-		}
-	}
-
-	async function handleCategoryDrop(event: DragEvent, targetCategoryId: string) {
-		event.preventDefault();
-		const sourceCategoryId = draggedCategoryId;
-		draggedCategoryId = null;
-		dragOverCategoryId = null;
-
-		if (!sourceCategoryId || sourceCategoryId === targetCategoryId || !$activeCommunity) {
-			return;
-		}
-
-		const orderedIds = [...$activeCommunityCategories]
-			.sort((a, b) => a.position - b.position)
-			.map((cat) => cat.id);
-
-		const sourceIndex = orderedIds.indexOf(sourceCategoryId);
-		const targetIndex = orderedIds.indexOf(targetCategoryId);
-		if (sourceIndex < 0 || targetIndex < 0) {
-			return;
-		}
-
-		orderedIds.splice(sourceIndex, 1);
-		orderedIds.splice(targetIndex, 0, sourceCategoryId);
-
-		isReorderingCategories = true;
-		try {
-			await api.reorderCategories($activeCommunity.id, orderedIds);
-			await loadChannelsAndCategories();
-		} catch (err: unknown) {
-			console.error('Failed to reorder folders:', err);
-			addToast({ type: 'error', message: getErrorMessage(err, 'Failed to reorder folders') });
-		} finally {
-			isReorderingCategories = false;
-		}
-	}
-
-	function handleCategoryDragEnd() {
-		draggedCategoryId = null;
-		dragOverCategoryId = null;
 	}
 
 	function handleChannelContextMenu(event: MouseEvent, channel: Channel) {
@@ -725,45 +558,28 @@ import {
 				</div>
 				{#if channelsByCategory['uncategorized']}
 					{#each channelsByCategory['uncategorized'] as channel (channel.id)}
-						{@const Icon = getChannelIcon(channel.type)}
-						{@const unreadCount = $unreadCounts[channel.id] || 0}
-						{@const mentionCount = $mentionCounts[channel.id] || 0}
-						{@const isVoice = channel.type === 'voice'}
-						{@const isActiveVoice = isVoice && $voiceChannelId === channel.id}
-						{@const isSelected = $activeChannelId === channel.id}
-						{@const isDragOver = dragOverPosition?.channelId === channel.id}
-						<div
-							class="relative {isDragOver && dragOverPosition?.position === 'above' ? 'before:absolute before:left-0 before:right-0 before:-top-px before:h-0.5 before:bg-primary before:content-[\'\']' : ''} {isDragOver && dragOverPosition?.position === 'below' ? 'after:absolute after:left-0 after:right-0 after:-bottom-px after:h-0.5 after:bg-primary after:content-[\'\']' : ''}"
-						>
-							<button
-								onclick={() => handleChannelClick(channel)}
-								oncontextmenu={(event) => handleChannelContextMenu(event, channel)}
-								draggable={canManageChannels && !isReorderingChannels}
-								ondragstart={(event) => handleChannelDragStart(event, channel.id)}
-								ondragover={(event) => handleChannelDragOver(event, channel.id)}
-								ondragleave={() => handleChannelDragLeave()}
-								ondrop={(event) => handleChannelDrop(event, channel.id)}
-								ondragend={handleChannelDragEnd}
-								class="w-full px-2 py-1.5 rounded flex items-center gap-2 group {isActiveVoice
-									? 'bg-success/10 text-success'
-									: isSelected
-										? 'bg-surface-active text-text-primary'
-										: 'text-text-secondary hover:text-text-primary hover:bg-surface'} transition-colors"
-							>
-								<Icon size={18} class="shrink-0 {isActiveVoice ? 'text-success' : 'opacity-70'}" />
-								<span class="truncate flex-1 text-left text-sm {unreadCount > 0 ? 'font-semibold text-text-primary' : ''}">{channel.name}</span>
-								{#if mentionCount > 0 && !isVoice}
-									<span class="text-xs bg-danger text-white px-1.5 py-0.5 rounded-full">
-										{mentionCount > 99 ? '99+' : mentionCount}
-									</span>
-								{/if}
-							</button>
-						</div>
-						{#if isVoice}
-							<VoiceChannelUsers channelId={channel.id} />
-						{/if}
+						<ChannelRow
+							{channel}
+							isSelected={$activeChannelId === channel.id}
+							isActiveVoice={channel.type === 'voice' && $voiceChannelId === channel.id}
+							isDragOver={channelDrag.dragOverPosition?.channelId === channel.id}
+							dropPosition={channelDrag.dragOverPosition?.channelId === channel.id
+								? channelDrag.dragOverPosition.position
+								: null}
+							{canManageChannels}
+							isReordering={channelDrag.isReorderingChannels}
+							unreadCount={$unreadCounts[channel.id] || 0}
+							mentionCount={$mentionCounts[channel.id] || 0}
+							onSelect={handleChannelClick}
+							onContextMenu={handleChannelContextMenu}
+							onDragStart={channelDrag.handleChannelDragStart}
+							onDragOver={channelDrag.handleChannelDragOver}
+							onDragLeave={channelDrag.handleChannelDragLeave}
+							onDrop={channelDrag.handleChannelDrop}
+							onDragEnd={channelDrag.handleChannelDragEnd}
+						/>
 					{/each}
-					{/if}
+				{/if}
 				</div>
 
 				<!-- Categorized channels -->
@@ -775,18 +591,18 @@ import {
 					<button
 						onclick={() => toggleCategory(category.id)}
 						oncontextmenu={(event) => handleCategoryContextMenu(event, category)}
-						draggable={canManageChannels && !isReorderingCategories}
-						ondragstart={(event) => handleCategoryDragStart(event, category.id)}
-						ondragover={(event) => handleCategoryDragOver(event, category.id)}
-						ondragleave={() => handleCategoryDragLeave(category.id)}
+						draggable={canManageChannels && !channelDrag.isReorderingCategories}
+						ondragstart={(event) => channelDrag.handleCategoryDragStart(event, category.id)}
+						ondragover={(event) => channelDrag.handleCategoryDragOver(event, category.id)}
+						ondragleave={() => channelDrag.handleCategoryDragLeave(category.id)}
 						ondrop={(event) => {
-							if (draggedChannelId) {
-								handleChannelDropOnCategory(event, category.id);
-							} else if (draggedCategoryId) {
-								handleCategoryDrop(event, category.id);
+							if (channelDrag.draggedChannelId) {
+								channelDrag.handleChannelDropOnCategory(event, category.id);
+							} else if (channelDrag.draggedCategoryId) {
+								channelDrag.handleCategoryDrop(event, category.id);
 							}
 						}}
-						ondragend={handleCategoryDragEnd}
+						ondragend={channelDrag.handleCategoryDragEnd}
 						class="w-full px-2 py-1 flex items-center gap-1 text-xs font-semibold text-text-muted uppercase tracking-wider hover:text-text-secondary group"
 					>
 						{#if isCollapsed}
@@ -812,53 +628,36 @@ import {
 
 					{#if !isCollapsed}
 						<div class="px-2">
-							{#if categoryChannels.length === 0 && draggedChannelId && canManageChannels}
+							{#if categoryChannels.length === 0 && channelDrag.draggedChannelId && canManageChannels}
 								<div
 									ondragover={(event) => event.preventDefault()}
-									ondrop={(event) => handleChannelDropOnCategory(event, category.id)}
+									ondrop={(event) => channelDrag.handleChannelDropOnCategory(event, category.id)}
 									class="py-2 text-center text-xs text-text-muted border border-dashed border-border rounded"
 								>
 									Drop here
 								</div>
 							{/if}
 							{#each categoryChannels as channel (channel.id)}
-								{@const Icon = getChannelIcon(channel.type)}
-								{@const unreadCount = $unreadCounts[channel.id] || 0}
-								{@const mentionCount = $mentionCounts[channel.id] || 0}
-								{@const isVoice = channel.type === 'voice'}
-								{@const isActiveVoice = isVoice && $voiceChannelId === channel.id}
-								{@const isSelected = $activeChannelId === channel.id}
-								{@const isDragOver = dragOverPosition?.channelId === channel.id}
-								<div
-									class="relative {isDragOver && dragOverPosition?.position === 'above' ? 'before:absolute before:left-0 before:right-0 before:-top-px before:h-0.5 before:bg-primary before:content-[\'\']' : ''} {isDragOver && dragOverPosition?.position === 'below' ? 'after:absolute after:left-0 after:right-0 after:-bottom-px after:h-0.5 after:bg-primary after:content-[\'\']' : ''}"
-								>
-									<button
-										onclick={() => handleChannelClick(channel)}
-										oncontextmenu={(event) => handleChannelContextMenu(event, channel)}
-										draggable={canManageChannels && !isReorderingChannels}
-										ondragstart={(event) => handleChannelDragStart(event, channel.id)}
-										ondragover={(event) => handleChannelDragOver(event, channel.id)}
-										ondragleave={() => handleChannelDragLeave()}
-										ondrop={(event) => handleChannelDrop(event, channel.id)}
-										ondragend={handleChannelDragEnd}
-										class="w-full px-2 py-1.5 rounded flex items-center gap-2 group {isActiveVoice
-											? 'bg-success/10 text-success'
-											: isSelected
-												? 'bg-surface-active text-text-primary'
-												: 'text-text-secondary hover:text-text-primary hover:bg-surface'} transition-colors"
-									>
-									<Icon size={18} class="shrink-0 {isActiveVoice ? 'text-success' : 'opacity-70'}" />
-									<span class="truncate flex-1 text-left text-sm {unreadCount > 0 ? 'font-semibold text-text-primary' : ''}">{channel.name}</span>
-									{#if mentionCount > 0 && !isVoice}
-										<span class="text-xs bg-danger text-white px-1.5 py-0.5 rounded-full">
-											{mentionCount > 99 ? '99+' : mentionCount}
-										</span>
-									{/if}
-								</button>
-								</div>
-								{#if isVoice}
-									<VoiceChannelUsers channelId={channel.id} />
-								{/if}
+								<ChannelRow
+									{channel}
+									isSelected={$activeChannelId === channel.id}
+									isActiveVoice={channel.type === 'voice' && $voiceChannelId === channel.id}
+									isDragOver={channelDrag.dragOverPosition?.channelId === channel.id}
+									dropPosition={channelDrag.dragOverPosition?.channelId === channel.id
+										? channelDrag.dragOverPosition.position
+										: null}
+									{canManageChannels}
+									isReordering={channelDrag.isReorderingChannels}
+									unreadCount={$unreadCounts[channel.id] || 0}
+									mentionCount={$mentionCounts[channel.id] || 0}
+									onSelect={handleChannelClick}
+									onContextMenu={handleChannelContextMenu}
+									onDragStart={channelDrag.handleChannelDragStart}
+									onDragOver={channelDrag.handleChannelDragOver}
+									onDragLeave={channelDrag.handleChannelDragLeave}
+									onDrop={channelDrag.handleChannelDrop}
+									onDragEnd={channelDrag.handleChannelDragEnd}
+								/>
 							{/each}
 						</div>
 					{/if}

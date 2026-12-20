@@ -40,6 +40,7 @@ import type {
 	DMConversation,
 	Notification,
 	VoiceState,
+	IceServer,
 	CustomEmoji,
 	CustomEmojiWithCommunity,
 	GithubStats,
@@ -968,6 +969,11 @@ class ApiClient {
 	}
 
 	// Voice endpoints
+	async getIceServers(): Promise<IceServer[]> {
+		const result = await this.request<ApiResponse<IceServer[]>>('/voice/ice-servers');
+		return result.data || [];
+	}
+
 	async getVoiceStates(channelId: string): Promise<VoiceState[]> {
 		const result = await this.request<ApiResponse<VoiceState[]>>(
 			`/voice/channels/${channelId}/states`

@@ -195,6 +195,10 @@ export function closeProfileCard(options?: { outsideClick?: boolean }): void {
 	profileCardUser.set(null);
 }
 
+export function clearUserPresence(): void {
+	userPresence.set({});
+}
+
 // User context menu state (right-click)
 export const contextMenuOpen = writable(false);
 export const contextMenuUser = writable<User | null>(null);

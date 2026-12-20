@@ -112,6 +112,22 @@ export async function removeFriendAndRefresh(userId: string): Promise<void> {
 	await loadFriendsData({ force: true });
 }
 
+export function updateFriendUser(userId: string, updates: Partial<User>): void {
+	friendsCache.update((cache) => {
+		const next = { ...cache };
+		for (const instanceId in next) {
+			const snapshot = next[instanceId];
+			next[instanceId] = {
+				...snapshot,
+				friends: snapshot.friends.map((friend) =>
+					friend.id === userId ? { ...friend, ...updates } : friend
+				)
+			};
+		}
+		return next;
+	});
+}
+
 export function getRelationshipFromSnapshot(
 	snapshot: FriendsSnapshot,
 	userId: string

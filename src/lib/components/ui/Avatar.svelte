@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { User } from '$lib/types';
+	import { userPresence } from '$lib/stores/ui';
 
 	interface Props {
 		user?: User | null;
@@ -46,7 +47,8 @@
 			.slice(0, 2)
 			.toUpperCase()
 	);
-	const statusValue = $derived(status ?? user?.status ?? null);
+	const liveStatus = $derived(user ? $userPresence[user.id]?.status : undefined);
+	const statusValue = $derived(status ?? liveStatus ?? user?.status ?? null);
 </script>
 
 <div class="relative flex shrink-0 leading-none {className}">

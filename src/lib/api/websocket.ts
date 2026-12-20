@@ -31,8 +31,13 @@ import {
 	addDmMessageReaction,
 	removeDmMessageReaction
 } from '$lib/stores/dm';
-import { loadFriendsData } from '$lib/stores/friends';
-import { setTyping, setUserPresence, showToast, showNotificationPreview } from '$lib/stores/ui';
+import { loadFriendsData, updateFriendUser } from '$lib/stores/friends';
+import {
+	setTyping,
+	setUserPresence,
+	clearUserPresence,
+	showNotificationPreview
+} from '$lib/stores/ui';
 import {
 	prependNotification,
 	markNotificationReadLocal,
@@ -61,12 +66,12 @@ type EventHandler = (data: unknown) => void;
 class WebSocketManager {
 	private ws: WebSocket | null = null;
 	private reconnectAttempts = 0;
-	private maxReconnectAttempts = 10;
 	private reconnectDelay = 1000;
 	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 	private intentionalClose = false;
 	private connectionKey = '';
 	private heartbeatInterval: ReturnType<typeof setInterval> | null = null;
+	private heartbeatTimeout: ReturnType<typeof setTimeout> | null = null;
 	private idleTimeout: ReturnType<typeof setTimeout> | null = null;
 	private eventHandlers: Map<string, EventHandler[]> = new Map();
 	private messageQueue: string[] = [];
@@ -185,6 +190,7 @@ class WebSocketManager {
 			this.isConnecting = false;
 			this.stopHeartbeat();
 			this.stopPresenceTracking();
+			clearUserPresence();
 
 			if (!this.intentionalClose && event.code !== 1000) {
 				this.scheduleReconnect();
@@ -269,6 +275,9 @@ class WebSocketManager {
 				break;
 			case 'FRIEND_STATE_UPDATE':
 				void this.handleFriendStateUpdate(event.data as FriendStateEvent);
+				break;
+			case 'HEARTBEAT_ACK':
+				this.clearHeartbeatTimeout();
 				break;
 		}
 	}
@@ -363,6 +372,10 @@ class WebSocketManager {
 
 	private handlePresenceUpdate(data: PresenceEvent): void {
 		setUserPresence(data.userId, data.status, data.customStatus);
+		updateFriendUser(data.userId, {
+			status: data.status,
+			customStatus: data.customStatus ?? null
+		});
 	}
 
 	private handleChannelCreate(channel: Channel): void {
@@ -398,6 +411,8 @@ class WebSocketManager {
 		updateMemberUser(nextUser.id, nextUser);
 		// Update user in DM conversations and messages
 		updateDmUser(nextUser.id, nextUser);
+		// Update user in the friends list
+		updateFriendUser(nextUser.id, nextUser);
 	}
 
 	private handleReactionAdd(data: {
@@ -487,7 +502,34 @@ class WebSocketManager {
 		this.stopHeartbeat();
 		this.heartbeatInterval = setInterval(() => {
 			this.send({ type: 'HEARTBEAT', data: {} });
+			this.expectHeartbeatAck();
 		}, 30000);
+	}
+
+	private expectHeartbeatAck(): void {
+		this.clearHeartbeatTimeout();
+		this.heartbeatTimeout = setTimeout(() => {
+			this.heartbeatTimeout = null;
+			const socket = this.ws;
+			if (!socket || socket.readyState !== WebSocket.OPEN) return;
+
+			// The socket looks open but the server is not answering, which
+			// happens after sleep or a dropped network. Drop it and reconnect.
+			console.warn('WebSocket heartbeat timed out, reconnecting');
+			this.ws = null;
+			this.isConnecting = false;
+			this.stopHeartbeat();
+			this.stopPresenceTracking();
+			socket.close();
+			this.scheduleReconnect();
+		}, 10000);
+	}
+
+	private clearHeartbeatTimeout(): void {
+		if (this.heartbeatTimeout) {
+			clearTimeout(this.heartbeatTimeout);
+			this.heartbeatTimeout = null;
+		}
 	}
 
 	private stopHeartbeat(): void {
@@ -495,6 +537,7 @@ class WebSocketManager {
 			clearInterval(this.heartbeatInterval);
 			this.heartbeatInterval = null;
 		}
+		this.clearHeartbeatTimeout();
 	}
 
 	private startPresenceTracking(): void {
@@ -607,12 +650,9 @@ class WebSocketManager {
 		if (this.intentionalClose || this.reconnectTimer) {
 			return;
 		}
-		if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-			console.error('Max reconnect attempts reached');
-			showToast('error', 'Connection lost. Please refresh the page.');
-			return;
-		}
 
+		// Keep retrying for as long as the app is open: giving up would leave
+		// the user marked offline while they keep using the app.
 		const delay = Math.min(this.reconnectDelay * Math.pow(2, this.reconnectAttempts), 30000);
 
 		console.log(`Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts + 1})`);
@@ -706,6 +746,7 @@ class WebSocketManager {
 		}
 		this.stopHeartbeat();
 		this.stopPresenceTracking();
+		clearUserPresence();
 		if (this.ws) {
 			const socket = this.ws;
 			if (socket.readyState === WebSocket.OPEN) {

@@ -1,4 +1,4 @@
-import { writable, derived } from 'svelte/store';
+import { writable, derived, get } from 'svelte/store';
 import type {
 	ToastMessage,
 	UserStatus,
@@ -149,7 +149,26 @@ export function closeModal(): void {
 	instanceModalOpen.set(false);
 }
 
+// An outside click closes the card during the capture phase, before the clicked
+// trigger runs its own handler. Remember that close so clicking the same user
+// again toggles the card off instead of reopening it.
+let lastOutsideClose: { userId: string; at: number } | null = null;
+
 export function openProfileCard(user: User, event?: MouseEvent): void {
+	const isOpen = get(profileCardOpen);
+	const shownUser = get(profileCardUser);
+
+	if (isOpen && shownUser?.id === user.id) {
+		closeProfileCard();
+		return;
+	}
+
+	if (!isOpen && lastOutsideClose?.userId === user.id && Date.now() - lastOutsideClose.at < 250) {
+		lastOutsideClose = null;
+		return;
+	}
+
+	lastOutsideClose = null;
 	profileCardUser.set(user);
 	if (event) {
 		// Calculate position, ensuring it's not off-screen
@@ -169,7 +188,9 @@ export function openProfileCard(user: User, event?: MouseEvent): void {
 	profileCardOpen.set(true);
 }
 
-export function closeProfileCard(): void {
+export function closeProfileCard(options?: { outsideClick?: boolean }): void {
+	const user = get(profileCardUser);
+	lastOutsideClose = options?.outsideClick && user ? { userId: user.id, at: Date.now() } : null;
 	profileCardOpen.set(false);
 	profileCardUser.set(null);
 }

@@ -182,7 +182,7 @@
 	>
 		<div
 			class="pointer-events-auto w-75 bg-background-secondary rounded-xl shadow-2xl border border-border overflow-hidden bg-background"
-			use:clickOutside={closeProfileCard}
+			use:clickOutside={() => closeProfileCard({ outsideClick: true })}
 			transition:scale={{ duration: 150, start: 0.95 }}
 		>
 			<!-- Banner -->

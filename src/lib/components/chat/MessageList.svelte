@@ -58,6 +58,7 @@
 	let hasMoreSearch = $state(false);
 	let hasSearched = $state(false);
 	let searchInputRef = $state<HTMLInputElement | null>(null);
+	let hidMemberSidebar = false;
 
 	let isDm = $derived(!!dmConversationId);
 	let channelMessages = $derived(
@@ -80,8 +81,7 @@
 			if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'f') return;
 			if (!channelId || dmConversationId) return;
 			event.preventDefault();
-			showSearch = true;
-			void tick().then(() => searchInputRef?.focus());
+			setSearchOpen(true);
 		}
 
 		document.addEventListener('mousedown', handleOutsideClick);
@@ -99,6 +99,7 @@
 			hasMore = true;
 			stickToBottomUntil = Date.now() + 1500;
 			showSearch = false;
+			restoreMemberSidebar();
 			resetSearch();
 			loadMessages();
 
@@ -328,12 +329,31 @@
 	}
 
 	function toggleSearch() {
-		if (isDm) return;
-		showSearch = !showSearch;
-		if (showSearch) {
+		setSearchOpen(!showSearch);
+	}
+
+	function setSearchOpen(open: boolean) {
+		if (open) {
+			if (isDm) return;
+			showSearch = true;
+			if (get(showMemberSidebar)) {
+				toggleMemberSidebar();
+				hidMemberSidebar = true;
+			}
 			void tick().then(() => searchInputRef?.focus());
-		} else {
-			resetSearch();
+			return;
+		}
+
+		showSearch = false;
+		restoreMemberSidebar();
+		resetSearch();
+	}
+
+	function restoreMemberSidebar() {
+		if (!hidMemberSidebar) return;
+		hidMemberSidebar = false;
+		if (!get(showMemberSidebar)) {
+			toggleMemberSidebar();
 		}
 	}
 
@@ -371,14 +391,14 @@
 	}
 
 	async function openSearchResult(messageId: string) {
-		showSearch = false;
+		setSearchOpen(false);
 		await jumpToMessage(messageId);
 	}
 
 	function handleSearchKeydown(event: KeyboardEvent) {
 		if (event.key === 'Escape') {
 			event.preventDefault();
-			toggleSearch();
+			setSearchOpen(false);
 		} else if (event.key === 'Enter') {
 			event.preventDefault();
 			void runSearch();
@@ -597,147 +617,29 @@
 		</div>
 	{/if}
 
-	<!-- Search panel -->
-	{#if showSearch && !isDm}
-		<div class="border-b border-border bg-surface/50 px-4 py-3 shrink-0">
-			<div class="relative">
-				<Search size={16} class="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
-				<input
-					bind:this={searchInputRef}
-					bind:value={searchQuery}
-					onkeydown={handleSearchKeydown}
-					aria-label="Search messages"
-					placeholder="Search messages, or use from:user has:attachment before:date"
-					class="w-full pl-9 pr-20 py-2 bg-background border border-border rounded-lg text-sm text-text-primary placeholder-text-muted focus:outline-none focus:ring-2 focus:ring-primary"
-				/>
-				<button
-					onclick={() => runSearch()}
-					disabled={isSearching || !searchQuery.trim()}
-					class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-xs rounded-md bg-primary text-background hover:bg-primary-hover transition-colors disabled:opacity-50"
-				>
-					Search
-				</button>
-			</div>
-
-			<div class="mt-3 max-h-72 overflow-y-auto space-y-1">
-				{#if isSearching && searchResults.length === 0}
-					<div class="flex justify-center py-6">
-						<Spinner size="md" />
-					</div>
-				{:else if searchError}
-					<div class="flex items-center justify-between gap-3 px-2 py-3 text-sm text-error">
-						<span>{searchError}</span>
-						<button onclick={() => runSearch()} class="underline shrink-0">Retry</button>
-					</div>
-				{:else if searchResults.length === 0 && hasSearched}
-					<p class="px-2 py-3 text-sm text-text-muted">No messages found.</p>
-				{:else if searchResults.length === 0}
-					<p class="px-2 py-1 text-xs text-text-muted">
-						Searches decrypted message content. Filters: from:user, has:attachment, before:date,
-						after:date. Quote a phrase with "double quotes".
-					</p>
-				{:else}
-					{#each searchResults as result (result.id)}
-						<button
-							onclick={() => openSearchResult(result.id)}
-							class="w-full text-left px-2 py-2 rounded-lg hover:bg-surface-hover transition-colors"
-						>
-							<div class="flex items-center gap-2">
-								<Avatar user={result.author} size="sm" />
-								<span class="text-sm font-medium text-text-primary truncate">
-									{result.author?.displayName || result.author?.username || 'Unknown user'}
-								</span>
-								<span class="text-[11px] text-text-muted shrink-0">
-									{new Date(result.createdAt).toLocaleString()}
-								</span>
-							</div>
-							<p class="text-sm text-text-secondary mt-1 line-clamp-2 wrap-break-word">
-								{#each snippetParts(result.content, searchTerms(searchQuery)) as part}
-									{#if part.match}
-										<mark class="bg-primary/30 text-text-primary rounded-sm px-0.5"
-											>{part.text}</mark
-										>
-									{:else}{part.text}{/if}
-								{/each}
-							</p>
-						</button>
-					{/each}
-
-					{#if hasMoreSearch}
-						<button
-							onclick={() => runSearch(true)}
-							disabled={isSearching}
-							class="w-full py-2 text-sm text-text-muted hover:text-text-primary transition-colors disabled:opacity-50"
-						>
-							{isSearching ? 'Searching...' : 'Load more results'}
-						</button>
-					{/if}
-				{/if}
-			</div>
-		</div>
-	{/if}
-
-	<!-- Messages container -->
-	<div
-		bind:this={containerRef}
-		onscroll={handleScroll}
-		class="flex-1 overflow-y-auto overflow-x-hidden"
-	>
-		{#if isLoading}
-			<div class="flex items-center justify-center h-full">
-				<Spinner size="lg" />
-			</div>
-		{:else if error}
-			<div class="flex flex-col items-center justify-center h-full gap-4">
-				<p class="text-error">{error}</p>
-				<button
-					onclick={loadMessages}
-					class="px-4 py-2 bg-primary text-background rounded-lg hover:bg-primary-hover transition-colors"
-				>
-					Retry
-				</button>
-			</div>
-		{:else if channelMessages.length === 0}
-			<div class="flex flex-col items-center justify-center h-full text-center px-4">
-				{#if isDm}
-					{@const otherName = getDmHeaderName()}
-					<div class="w-16 h-16 rounded-full bg-surface flex items-center justify-center mb-4">
-						<Users size={32} class="text-text-muted" />
-					</div>
-					<h3 class="text-xl font-semibold text-text-primary mb-2">
-						Start a conversation with {otherName}
-					</h3>
-					<p class="text-text-muted max-w-md">
-						Send a message to get things going.
-					</p>
-				{:else if $activeChannel}
-					{@const Icon = getChannelIcon($activeChannel.type)}
-					<div class="w-16 h-16 rounded-full bg-surface flex items-center justify-center mb-4">
-						<Icon size={32} class="text-text-muted" />
-					</div>
-					<h3 class="text-xl font-semibold text-text-primary mb-2">
-						Welcome to #{$activeChannel.name}!
-					</h3>
-					<p class="text-text-muted max-w-md">
-						{$activeChannel.topic || 'This is the start of this channel. Send a message to get the conversation going!'}
-					</p>
-				{/if}
-			</div>
-		{:else}
-			<!-- Load more indicator -->
-			{#if isLoadingMore}
-				<div class="flex justify-center py-4">
-					<Spinner size="sm" />
+	<div class="flex-1 flex min-h-0">
+		<!-- Messages container -->
+		<div
+			bind:this={containerRef}
+			onscroll={handleScroll}
+			class="flex-1 overflow-y-auto overflow-x-hidden"
+		>
+			{#if isLoading}
+				<div class="flex items-center justify-center h-full">
+					<Spinner size="lg" />
 				</div>
-			{:else if hasMore}
-				<button
-					onclick={loadMoreMessages}
-					class="w-full py-2 text-sm text-text-muted hover:text-text-primary transition-colors"
-				>
-					Load more messages
-				</button>
-			{:else}
-				<div class="flex flex-col items-center py-8 px-4 text-center">
+			{:else if error}
+				<div class="flex flex-col items-center justify-center h-full gap-4">
+					<p class="text-error">{error}</p>
+					<button
+						onclick={loadMessages}
+						class="px-4 py-2 bg-primary text-background rounded-lg hover:bg-primary-hover transition-colors"
+					>
+						Retry
+					</button>
+				</div>
+			{:else if channelMessages.length === 0}
+				<div class="flex flex-col items-center justify-center h-full text-center px-4">
 					{#if isDm}
 						{@const otherName = getDmHeaderName()}
 						<div class="w-16 h-16 rounded-full bg-surface flex items-center justify-center mb-4">
@@ -746,8 +648,8 @@
 						<h3 class="text-xl font-semibold text-text-primary mb-2">
 							Start a conversation with {otherName}
 						</h3>
-						<p class="text-text-muted max-w-md mb-4">
-							This is the beginning of your DM.
+						<p class="text-text-muted max-w-md">
+							Send a message to get things going.
 						</p>
 					{:else if $activeChannel}
 						{@const Icon = getChannelIcon($activeChannel.type)}
@@ -757,29 +659,155 @@
 						<h3 class="text-xl font-semibold text-text-primary mb-2">
 							Welcome to #{$activeChannel.name}!
 						</h3>
-						<p class="text-text-muted max-w-md mb-4">
-							This is the beginning of the #{$activeChannel.name} channel.
+						<p class="text-text-muted max-w-md">
+							{$activeChannel.topic || 'This is the start of this channel. Send a message to get the conversation going!'}
 						</p>
 					{/if}
 				</div>
-			{/if}
+			{:else}
+				<!-- Load more indicator -->
+				{#if isLoadingMore}
+					<div class="flex justify-center py-4">
+						<Spinner size="sm" />
+					</div>
+				{:else if hasMore}
+					<button
+						onclick={loadMoreMessages}
+						class="w-full py-2 text-sm text-text-muted hover:text-text-primary transition-colors"
+					>
+						Load more messages
+					</button>
+				{:else}
+					<div class="flex flex-col items-center py-8 px-4 text-center">
+						{#if isDm}
+							{@const otherName = getDmHeaderName()}
+							<div class="w-16 h-16 rounded-full bg-surface flex items-center justify-center mb-4">
+								<Users size={32} class="text-text-muted" />
+							</div>
+							<h3 class="text-xl font-semibold text-text-primary mb-2">
+								Start a conversation with {otherName}
+							</h3>
+							<p class="text-text-muted max-w-md mb-4">
+								This is the beginning of your DM.
+							</p>
+						{:else if $activeChannel}
+							{@const Icon = getChannelIcon($activeChannel.type)}
+							<div class="w-16 h-16 rounded-full bg-surface flex items-center justify-center mb-4">
+								<Icon size={32} class="text-text-muted" />
+							</div>
+							<h3 class="text-xl font-semibold text-text-primary mb-2">
+								Welcome to #{$activeChannel.name}!
+							</h3>
+							<p class="text-text-muted max-w-md mb-4">
+								This is the beginning of the #{$activeChannel.name} channel.
+							</p>
+						{/if}
+					</div>
+				{/if}
 
-			<!-- Messages -->
-			{#each channelMessages as message, index (message.id)}
-				<div id={`message-${message.id}`}>
-					<MessageItem
-						{message}
-						previousMessage={index > 0 ? channelMessages[index - 1] : undefined}
-						onDelete={handleMessageDelete}
-						onDeleteRequest={isDm ? handleDeleteRequest : undefined}
-						onReactionToggle={isDm ? handleReactionToggle : undefined}
-						onJumpToMessage={jumpToMessage}
-						enableReactions={true}
-						enableReply={true}
-						isDm={isDm}
-					/>
+				<!-- Messages -->
+				{#each channelMessages as message, index (message.id)}
+					<div id={`message-${message.id}`}>
+						<MessageItem
+							{message}
+							previousMessage={index > 0 ? channelMessages[index - 1] : undefined}
+							onDelete={handleMessageDelete}
+							onDeleteRequest={isDm ? handleDeleteRequest : undefined}
+							onReactionToggle={isDm ? handleReactionToggle : undefined}
+							onJumpToMessage={jumpToMessage}
+							enableReactions={true}
+							enableReply={true}
+							isDm={isDm}
+						/>
+					</div>
+				{/each}
+			{/if}
+		</div>
+
+		<!-- Search panel -->
+		{#if showSearch && !isDm}
+			<aside
+				class="w-96 shrink-0 border-l border-border bg-surface/30 flex flex-col min-h-0"
+				aria-label="Search results"
+			>
+				<div class="p-3 border-b border-border shrink-0">
+					<div class="relative">
+						<Search size={16} class="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
+						<input
+							bind:this={searchInputRef}
+							bind:value={searchQuery}
+							onkeydown={handleSearchKeydown}
+							aria-label="Search messages"
+							placeholder="Search messages"
+							class="w-full pl-9 pr-20 py-2 bg-background border border-border rounded-lg text-sm text-text-primary placeholder-text-muted focus:outline-none focus:ring-2 focus:ring-primary"
+						/>
+						<button
+							onclick={() => runSearch()}
+							disabled={isSearching || !searchQuery.trim()}
+							class="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-xs rounded-md bg-primary text-background hover:bg-primary-hover transition-colors disabled:opacity-50"
+						>
+							Search
+						</button>
+					</div>
+					<p class="mt-2 text-[11px] text-text-muted">
+						Filters: from:user, has:attachment, before:date, after:date. Quote a phrase with
+						"double quotes".
+					</p>
 				</div>
-			{/each}
+
+				<div class="flex-1 overflow-y-auto p-2 space-y-1">
+					{#if isSearching && searchResults.length === 0}
+						<div class="flex justify-center py-6">
+							<Spinner size="md" />
+						</div>
+					{:else if searchError}
+						<div class="flex items-center justify-between gap-3 px-2 py-3 text-sm text-error">
+							<span>{searchError}</span>
+							<button onclick={() => runSearch()} class="underline shrink-0">Retry</button>
+						</div>
+					{:else if searchResults.length === 0 && hasSearched}
+						<p class="px-2 py-3 text-sm text-text-muted">No messages found.</p>
+					{:else if searchResults.length === 0}
+						<p class="px-2 py-3 text-sm text-text-muted">Type a query and press Enter.</p>
+					{:else}
+						{#each searchResults as result (result.id)}
+							<button
+								onclick={() => openSearchResult(result.id)}
+								class="w-full text-left px-2 py-2 rounded-lg hover:bg-surface-hover transition-colors"
+							>
+								<div class="flex items-center gap-2">
+									<Avatar user={result.author} size="sm" />
+									<span class="text-sm font-medium text-text-primary truncate">
+										{result.author?.displayName || result.author?.username || 'Unknown user'}
+									</span>
+									<span class="text-[11px] text-text-muted shrink-0">
+										{new Date(result.createdAt).toLocaleString()}
+									</span>
+								</div>
+								<p class="text-sm text-text-secondary mt-1 line-clamp-2 wrap-break-word">
+									{#each snippetParts(result.content, searchTerms(searchQuery)) as part}
+										{#if part.match}
+											<mark class="bg-primary/30 text-text-primary rounded-sm px-0.5"
+												>{part.text}</mark
+											>
+										{:else}{part.text}{/if}
+									{/each}
+								</p>
+							</button>
+						{/each}
+
+						{#if hasMoreSearch}
+							<button
+								onclick={() => runSearch(true)}
+								disabled={isSearching}
+								class="w-full py-2 text-sm text-text-muted hover:text-text-primary transition-colors disabled:opacity-50"
+							>
+								{isSearching ? 'Searching...' : 'Load more results'}
+							</button>
+						{/if}
+					{/if}
+				</div>
+			</aside>
 		{/if}
 	</div>
 </div>

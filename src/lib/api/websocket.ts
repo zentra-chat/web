@@ -63,6 +63,9 @@ class WebSocketManager {
 	private reconnectAttempts = 0;
 	private maxReconnectAttempts = 10;
 	private reconnectDelay = 1000;
+	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	private intentionalClose = false;
+	private connectionKey = '';
 	private heartbeatInterval: ReturnType<typeof setInterval> | null = null;
 	private idleTimeout: ReturnType<typeof setTimeout> | null = null;
 	private eventHandlers: Map<string, EventHandler[]> = new Map();
@@ -95,22 +98,36 @@ class WebSocketManager {
 		const auth = get(activeAuth);
 
 		if (!instance || !auth) {
-			console.warn('Cannot connect WebSocket: no active instance or auth');
 			return;
+		}
+
+		const wsUrl = instance.url.replace(/^http/, 'ws');
+		const connectionKey = `${wsUrl}|${auth.accessToken}`;
+
+		if (this.connectionKey !== connectionKey) {
+			// Instance or token changed: drop the old socket before opening the new one.
+			if (this.ws || this.reconnectTimer) {
+				this.disconnect();
+			}
+			this.connectionKey = connectionKey;
+			this.reconnectAttempts = 0;
 		}
 
 		if (this.ws?.readyState === WebSocket.OPEN || this.isConnecting) {
 			return;
 		}
 
-		this.isConnecting = true;
+		if (this.reconnectTimer) {
+			clearTimeout(this.reconnectTimer);
+			this.reconnectTimer = null;
+		}
 
-		// Convert http(s) to ws(s)
-		const wsUrl = instance.url.replace(/^http/, 'ws');
-		const url = `${wsUrl}/ws?token=${auth.accessToken}`;
+		this.isConnecting = true;
+		this.intentionalClose = false;
 
 		try {
-			this.ws = new WebSocket(url);
+			// The token travels as a WebSocket subprotocol instead of a URL query parameter.
+			this.ws = new WebSocket(`${wsUrl}/ws`, ['zentra', auth.accessToken]);
 			this.setupEventListeners();
 		} catch (error) {
 			console.error('Failed to create WebSocket:', error);
@@ -120,11 +137,14 @@ class WebSocketManager {
 	}
 
 	private setupEventListeners(): void {
-		if (!this.ws) return;
+		const socket = this.ws;
+		if (!socket) return;
 
-		this.ws.onopen = () => {
+		socket.onopen = () => {
+			if (this.ws !== socket) return;
 			console.log('WebSocket connected');
 			this.isConnecting = false;
+			this.intentionalClose = false;
 			this.reconnectAttempts = 0;
 			this.startHeartbeat();
 			this.startPresenceTracking();
@@ -136,7 +156,8 @@ class WebSocketManager {
 			});
 		};
 
-		this.ws.onmessage = (event) => {
+		socket.onmessage = (event) => {
+			if (this.ws !== socket) return;
 			// Server may batch multiple JSON messages in one frame separated by newlines
 			// Split them and parse individually
 			// This allows us to handle multiple events in a single WebSocket message efficiently
@@ -152,18 +173,20 @@ class WebSocketManager {
 			}
 		};
 
-		this.ws.onerror = (error) => {
+		socket.onerror = (error) => {
+			if (this.ws !== socket) return;
 			console.error('WebSocket error:', error);
 		};
 
-		this.ws.onclose = (event) => {
+		socket.onclose = (event) => {
+			if (this.ws !== socket) return;
 			console.log('WebSocket closed:', event.code, event.reason);
+			this.ws = null;
 			this.isConnecting = false;
 			this.stopHeartbeat();
 			this.stopPresenceTracking();
 
-			// Don't reconnect on intentional close
-			if (event.code !== 1000) {
+			if (!this.intentionalClose && event.code !== 1000) {
 				this.scheduleReconnect();
 			}
 		};
@@ -461,6 +484,7 @@ class WebSocketManager {
 	}
 
 	private startHeartbeat(): void {
+		this.stopHeartbeat();
 		this.heartbeatInterval = setInterval(() => {
 			this.send({ type: 'HEARTBEAT', data: {} });
 		}, 30000);
@@ -580,6 +604,9 @@ class WebSocketManager {
 	}
 
 	private scheduleReconnect(): void {
+		if (this.intentionalClose || this.reconnectTimer) {
+			return;
+		}
 		if (this.reconnectAttempts >= this.maxReconnectAttempts) {
 			console.error('Max reconnect attempts reached');
 			showToast('error', 'Connection lost. Please refresh the page.');
@@ -590,7 +617,8 @@ class WebSocketManager {
 
 		console.log(`Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts + 1})`);
 
-		setTimeout(() => {
+		this.reconnectTimer = setTimeout(() => {
+			this.reconnectTimer = null;
 			this.reconnectAttempts++;
 			this.connect();
 		}, delay);
@@ -668,15 +696,23 @@ class WebSocketManager {
 	}
 
 	disconnect(): void {
+		this.intentionalClose = true;
+		this.isConnecting = false;
+		this.reconnectAttempts = 0;
+		this.connectionKey = '';
+		if (this.reconnectTimer) {
+			clearTimeout(this.reconnectTimer);
+			this.reconnectTimer = null;
+		}
 		this.stopHeartbeat();
 		this.stopPresenceTracking();
 		if (this.ws) {
-			if (this.ws.readyState === WebSocket.OPEN) {
+			const socket = this.ws;
+			if (socket.readyState === WebSocket.OPEN) {
 				this.updatePresence('offline');
 			}
-
-			this.ws.close(1000, 'User disconnected');
 			this.ws = null;
+			socket.close(1000, 'User disconnected');
 		}
 		this.messageQueue = [];
 		this.subscriptionRefCounts.clear();

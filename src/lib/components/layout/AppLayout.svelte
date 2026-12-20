@@ -9,7 +9,7 @@
 		activeInstance,
 		updateCurrentUser
 	} from '$lib/stores/instance';
-	import { api, websocket } from '$lib/api';
+	import { api } from '$lib/api';
 	import { ToastContainer, Button, Textarea, Spinner } from '$lib/components/ui';
 	import CommunitySidebar from './CommunitySidebar.svelte';
 	import ChannelSidebar from './ChannelSidebar.svelte';
@@ -81,12 +81,6 @@
 			.then((settings) => applyUserSettings(settings))
 			.catch((err) => console.error('Failed to load user settings:', err));
 
-		// Connect to WebSocket
-		websocket.connect();
-
-		return () => {
-			websocket.disconnect();
-		};
 	});
 
 </script>

@@ -5,7 +5,6 @@
 		setActiveInstance,
 		reorderInstances
 	} from '$lib/stores/instance';
-	import { websocket } from '$lib/api';
 	import { resolve } from '$app/paths';
     import { instanceSelectorMode } from '$lib/stores/ui';
 
@@ -22,10 +21,7 @@
 	function handleInstanceClick(instanceId: string) {
 		if (isReorderingInstances) return;
 		if (instanceId !== $activeInstance?.id) {
-			websocket.disconnect();
 			setActiveInstance(instanceId);
-			// Reconnect will happen automatically due to reactive auth
-			setTimeout(() => websocket.connect(), 100);
 		}
 	}
 

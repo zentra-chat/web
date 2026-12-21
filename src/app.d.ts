@@ -1,6 +1,12 @@
 // See https://svelte.dev/docs/kit/types#app.d.ts
 // for information about these interfaces
+import type { ChangelogRelease } from '$lib/types';
+
 declare global {
+	// Injected by vite.config.ts at build time.
+	const __APP_VERSION__: string;
+	const __CHANGELOG__: ChangelogRelease[];
+
 	namespace App {
 		interface Error {
 			status: number;

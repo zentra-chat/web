@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Plus, Settings, Home, Search, UserPlus, LogOut } from 'lucide-svelte';
+	import { Plus, Settings, Home, Search, UserPlus, LogOut, Newspaper } from 'lucide-svelte';
 	import { Avatar, Tooltip, NotificationPanel } from '$lib/components/ui';
 	import {
 		activeInstance,
@@ -21,6 +21,7 @@
 	} from '$lib/stores/ui';
 	import { api } from '$lib/api';
 	import { unreadDmConversations, totalDmUnread, setActiveDmConversationId } from '$lib/stores/dm';
+	import { unreadReleases, whatsNewOpen } from '$lib/stores/changelog';
 	import { normalizeApiError } from '$lib/utils/apiError';
 	import type { Community, User, DMConversation } from '$lib/types';
 	import { goto } from '$app/navigation';
@@ -455,6 +456,18 @@
 	<!-- User section -->
 	<div class="flex flex-col items-center gap-2 mt-auto">
 		<NotificationPanel />
+
+		{#if $unreadReleases.length > 0}
+			<Tooltip text="What's new" position="right">
+				<button
+					onclick={() => whatsNewOpen.set(true)}
+					class="w-12 h-12 rounded-2xl hover:rounded-xl bg-surface-hover hover:bg-surface-active text-text-secondary hover:text-text-primary transition-all duration-200 flex items-center justify-center"
+					aria-label="What's new"
+				>
+					<Newspaper size={20} />
+				</button>
+			</Tooltip>
+		{/if}
 
 		<Tooltip text="Settings" position="right">
 			<button

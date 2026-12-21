@@ -9,7 +9,8 @@
 	import {
 		CreateCommunityModal,
 		CreateChannelModal,
-		FilePreviewModal
+		FilePreviewModal,
+		WhatsNewModal
 	} from '$lib/components/modals';
 	import { ProfileCard } from '$lib/components/user';
 	import { instanceModalOpen, maintenanceMode } from '$lib/stores/ui';
@@ -20,6 +21,7 @@
 		activeAuth
 	} from '$lib/stores/instance';
 	import { websocket } from '$lib/api';
+	import { maybeOpenWhatsNew } from '$lib/stores/changelog';
 	import { requestNotificationPermission } from '$lib/utils/nativeNotification';
 	import { isDesktop } from '$lib/utils/platform';
 
@@ -37,6 +39,10 @@
 		// Redirect to login if not authenticated
 		if (!$isAuthenticated && !$currentInstance) {
 			goto(resolve('/'));
+		}
+
+		if ($isAuthenticated) {
+			maybeOpenWhatsNew();
 		}
 
 		// Auto-check for updates on desktop startup
@@ -102,6 +108,7 @@
 <CreateCommunityModal />
 <CreateChannelModal />
 <FilePreviewModal />
+<WhatsNewModal />
 <ProfileCard />
 <ToastContainer />
 <NotificationPreviewContainer />

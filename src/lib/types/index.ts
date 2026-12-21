@@ -742,6 +742,107 @@ export interface AdminUpdateUserRequest {
 	customStatus?: string | null;
 }
 
+export interface AdminAuditActor {
+	id: string;
+	username: string;
+	displayName?: string | null;
+	avatarUrl?: string | null;
+}
+
+export interface AdminAuditLogEntry {
+	id: string;
+	communityId?: string | null;
+	communityName?: string | null;
+	actorId: string;
+	actor?: AdminAuditActor | null;
+	action: string;
+	targetType?: string | null;
+	targetId?: string | null;
+	details?: Record<string, unknown> | string | null;
+	createdAt: string;
+}
+
+export interface AdminPluginAuditLogEntry {
+	id: string;
+	communityId: string;
+	communityName: string;
+	pluginId: string;
+	pluginName: string;
+	pluginSlug: string;
+	actorId: string;
+	actor?: AdminAuditActor | null;
+	action: string;
+	details?: Record<string, unknown> | string | null;
+	createdAt: string;
+}
+
+export interface AuditFilterOption {
+	id: string;
+	name: string;
+}
+
+export interface AuditLogFilters {
+	actions: string[];
+	communities: AuditFilterOption[];
+}
+
+export interface AdminPlugin extends Plugin {
+	installCount: number;
+}
+
+export interface AdminPluginInstallation {
+	id: string;
+	communityId: string;
+	communityName: string;
+	pluginId: string;
+	pluginName: string;
+	pluginSlug: string;
+	enabled: boolean;
+	grantedPermissions: number;
+	installedBy: string;
+	installedAt: string;
+	updatedAt: string;
+}
+
+export interface AdminPluginSource {
+	id: string;
+	communityId: string;
+	communityName: string;
+	name: string;
+	url: string;
+	enabled: boolean;
+	addedBy: string;
+	createdAt: string;
+}
+
+export type AdminSettingType = 'bool' | 'int' | 'string' | 'text' | 'select';
+
+export interface AdminSetting {
+	key: string;
+	category: string;
+	label: string;
+	description: string;
+	type: AdminSettingType;
+	value: unknown;
+	defaultValue: unknown;
+	editable: boolean;
+	sensitive: boolean;
+	options?: string[];
+	min?: number;
+	max?: number;
+	unit?: string;
+	overridden: boolean;
+}
+
+export interface InstancePublicInfo {
+	name: string;
+	description: string;
+	version: string;
+	registrationEnabled: boolean;
+	captchaEnabled: boolean;
+	emailVerificationRequired: boolean;
+}
+
 export interface DataPoint {
 	date: string;
 	count: number;
@@ -847,6 +948,20 @@ export interface ServerUpdateStatus {
 	output?: string;
 	startedAt: string;
 	finishedAt?: string;
+}
+
+// Changelog types
+export interface ChangelogChange {
+	type: string;
+	title: string;
+	hash: string;
+	url: string;
+}
+
+export interface ChangelogRelease {
+	version: string;
+	date: string;
+	changes: ChangelogChange[];
 }
 
 // Public GitHub stats used on the landing page

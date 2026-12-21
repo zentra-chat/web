@@ -23,6 +23,12 @@
 	import { api } from '$lib/api';
 	import { updateMemberUser } from '$lib/stores/community';
 	import { updateDmUser } from '$lib/stores/dm';
+	import {
+		changelogReleases,
+		unreadReleases,
+		requestedSettingsTab,
+		changelogTypeClass
+	} from '$lib/stores/changelog';
 	import { getErrorMessage } from '$lib/utils/apiError';
 	import { isDesktop } from '$lib/utils/platform';
 	import { format } from 'date-fns';
@@ -36,7 +42,19 @@
 	let avatarPreview = $state<string | null>(null);
 	let banner = $state<File | null>(null);
 	let bannerPreview = $state<string | null>(null);
-	let activeTab = $state<'profile' | 'account' | 'appearance' | 'developer' | 'legal'>('profile');
+	let activeTab = $state<
+		'profile' | 'account' | 'appearance' | 'developer' | 'versions' | 'legal'
+	>('profile');
+	let unreadVersions = $derived(new Set($unreadReleases.map((release) => release.version)));
+
+	// Another surface (the What's new popup) can ask for a tab before navigating here.
+	$effect(() => {
+		const tab = $requestedSettingsTab;
+		if (tab) {
+			activeTab = tab;
+			requestedSettingsTab.set(null);
+		}
+	});
 	let isSubmitting = $state(false);
 	let errors = $state<Record<string, string>>({});
 	let isSavingAppearance = $state(false);
@@ -417,7 +435,7 @@
 				<button onclick={() => activeTab = 'developer'} class="w-full text-left px-3 py-2 rounded-lg text-sm transition-colors {activeTab === 'developer' ? 'bg-surface-hover text-text-primary' : 'text-text-muted hover:text-text-primary hover:bg-surface'}">Developer</button>
 				<button onclick={() => activeTab = 'legal'} class="w-full text-left px-3 py-2 rounded-lg text-sm transition-colors {activeTab === 'legal' ? 'bg-surface-hover text-text-primary' : 'text-text-muted hover:text-text-primary hover:bg-surface'}">Legal</button>
 				<p class="text-xs text-secondary px-3 pt-4">{platform}</p>
-				<p class="text-xs text-secondary px-3">v{__APP_VERSION__}</p>
+				<button onclick={() => activeTab = 'versions'} class="block text-xs text-secondary px-3 hover:text-text-primary transition-colors">v{__APP_VERSION__}</button>
 				{#if isDesktop()}
 					<button onclick={() => import('$lib/utils/update').then(m => m.checkForUpdates(true))} class="w-full mt-3 px-3 py-1.5 text-xs text-primary bg-primary/10 hover:bg-primary/20 rounded-lg transition-colors">
 						Check for Updates
@@ -632,6 +650,44 @@
 						</div>
 						<div class="pt-4 border-t border-border">
 							<p class="text-sm text-text-muted">When enabled, you can:<br />• Right-click a server to copy server ID<br />• Right-click a channel to copy channel ID<br />• Use the profile three-dot menu to copy user ID</p>
+						</div>
+					</div>
+				{:else if activeTab === 'versions'}
+					<div class="space-y-4">
+						<div>
+							<h3 class="text-lg font-semibold text-text-primary">Version History</h3>
+							<p class="text-sm text-text-muted mt-1">Every version of the app, newest first.</p>
+						</div>
+						<div class="max-h-[calc(100vh-18rem)] overflow-y-auto rounded-xl border border-border bg-surface/40 divide-y divide-border">
+							{#each changelogReleases as release (release.version)}
+								<section class="p-4">
+									<div class="flex items-center gap-2 mb-2">
+										<span class="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-xs font-semibold">v{release.version}</span>
+										<time class="text-xs text-text-muted">{format(new Date(release.date), 'MMM d, yyyy')}</time>
+										{#if unreadVersions.has(release.version)}
+											<span class="ml-auto flex items-center gap-1 text-[11px] text-primary"><span class="w-1.5 h-1.5 rounded-full bg-primary"></span>New</span>
+										{/if}
+									</div>
+									<ul class="space-y-1">
+										{#each release.changes as change (`${change.hash}-${change.title}`)}
+											<li>
+												<a
+													href={change.url}
+													target="_blank"
+													rel="noreferrer"
+													class="flex items-start gap-2 text-sm text-text-secondary hover:text-text-primary transition-colors"
+												>
+													<span class="mt-0.5 shrink-0 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase {changelogTypeClass(change.type)}">{change.type}</span>
+													<span class="min-w-0">{change.title}</span>
+													<span class="ml-auto shrink-0 text-[10px] text-text-muted font-mono">{change.hash}</span>
+												</a>
+											</li>
+										{/each}
+									</ul>
+								</section>
+							{:else}
+								<p class="p-6 text-sm text-text-muted">No version history available.</p>
+							{/each}
 						</div>
 					</div>
 				{:else if activeTab === 'legal'}

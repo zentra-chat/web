@@ -1,4 +1,4 @@
-import { writable, derived, get } from 'svelte/store';
+import { writable, get } from 'svelte/store';
 import type {
 	ToastMessage,
 	UserStatus,
@@ -302,8 +302,10 @@ export function setTyping(channelId: string, userId: string, username: string): 
 		};
 	});
 
-	// Auto-remove after 5 seconds
+	// Auto-remove once the last typing event is older than 5 seconds
 	setTimeout(() => {
+		const entry = get(typingUsers)[channelId]?.find((t) => t.userId === userId);
+		if (entry && Date.now() - entry.timestamp < 5000) return;
 		clearTyping(channelId, userId);
 	}, 5000);
 }
@@ -334,21 +336,6 @@ export function setOnlineUsers(communityId: string, userIds: string[]): void {
 		[communityId]: userIds
 	}));
 }
-
-// Derived stores
-export const activeTypingUsers = derived(typingUsers, ($typingUsers) => {
-	// Filter out stale typing indicators (older than 5 seconds)
-	const now = Date.now();
-	const result: Record<string, { userId: string; username: string }[]> = {};
-
-	for (const [channelId, users] of Object.entries($typingUsers)) {
-		result[channelId] = users
-			.filter((u) => now - u.timestamp < 5000)
-			.map(({ userId, username }) => ({ userId, username }));
-	}
-
-	return result;
-});
 
 // Sidebar toggle functions
 export function toggleCommunitySidebar(): void {

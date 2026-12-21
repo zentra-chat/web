@@ -10,7 +10,7 @@
 		updateCurrentUser
 	} from '$lib/stores/instance';
 	import { api } from '$lib/api';
-	import { ToastContainer, Button, Textarea, Spinner } from '$lib/components/ui';
+	import { Button, Textarea, Spinner } from '$lib/components/ui';
 	import CommunitySidebar from './CommunitySidebar.svelte';
 	import ChannelSidebar from './ChannelSidebar.svelte';
 	import MemberSidebar from './MemberSidebar.svelte';
@@ -124,8 +124,6 @@
 		aria-label="Close menu"
 	></button>
 {/if}
-
-<ToastContainer />
 
 <!-- User context menu (right-click) -->
 {#if $contextMenuOpen && $contextMenuUser}

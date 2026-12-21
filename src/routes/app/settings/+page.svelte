@@ -8,7 +8,8 @@
 		addToast,
 		instanceSelectorMode,
 		userSettings,
-		applyUserSettings
+		applyUserSettings,
+		compactMode
 	} from '$lib/stores/ui';
 	import {
 		activeInstance,
@@ -149,6 +150,23 @@
 		if (mode === $instanceSelectorMode) return;
 		instanceSelectorMode.set(mode);
 		saveAppearanceSettings(mode);
+	}
+
+	async function handleCompactModeChange(enabled: boolean) {
+		if (isSavingAppearance || enabled === $compactMode) return;
+		isSavingAppearance = true;
+		compactMode.set(enabled);
+		try {
+			const updated = await api.updateUserSettings({ compactMode: enabled });
+			applyUserSettings(updated);
+			addToast({ type: 'success', message: `Compact mode ${enabled ? 'enabled' : 'disabled'}` });
+		} catch (err) {
+			compactMode.set(!enabled);
+			console.error('Failed to update compact mode:', err);
+			addToast({ type: 'error', message: getErrorMessage(err, 'Failed to update compact mode') });
+		} finally {
+			isSavingAppearance = false;
+		}
 	}
 
 	let developerModeEnabled = $derived(Boolean($userSettings?.settings?.developerMode));
@@ -570,8 +588,18 @@
 							<h3 class="text-lg font-semibold text-text-primary mb-2">Compact Mode</h3>
 							<p class="text-sm text-text-muted mb-4">Reduce spacing and show more content</p>
 							<label class="flex items-center gap-3 cursor-pointer">
-								<div class="relative"><input type="checkbox" class="sr-only peer" disabled /><div class="w-10 h-6 bg-surface-hover rounded-full opacity-50"></div><div class="absolute left-1 top-1 w-4 h-4 bg-white rounded-full"></div></div>
-								<span class="text-text-muted">Coming soon</span>
+								<div class="relative">
+									<input
+										type="checkbox"
+										class="sr-only peer"
+										checked={$compactMode}
+										onchange={(e) => handleCompactModeChange(e.currentTarget.checked)}
+										disabled={isSavingAppearance}
+									/>
+									<div class="w-10 h-6 bg-surface-hover rounded-full transition-colors peer-checked:bg-primary"></div>
+									<div class="absolute left-1 top-1 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></div>
+								</div>
+								<span class="text-text-primary">{$compactMode ? 'Enabled' : 'Disabled'}</span>
 							</label>
 						</div>
 						<div>

@@ -67,6 +67,9 @@ export const userPresence = writable<Record<string, { status: UserStatus; custom
 // Instance selector visibility
 export const instanceSelectorMode = writable<InstanceSelectorMode>('disabled');
 
+// Compact mode
+export const compactMode = writable(false);
+
 // Maintenance mode
 export const maintenanceMode = writable<{ active: boolean; message: string }>({
 	active: false,
@@ -124,6 +127,7 @@ function normalizeInstanceSelectorMode(value: unknown): InstanceSelectorMode {
 export function applyUserSettings(settings: UserSettings): void {
 	userSettings.set(settings);
 	instanceSelectorMode.set(normalizeInstanceSelectorMode(settings.settings?.instanceSelectorMode));
+	compactMode.set(Boolean(settings.compactMode));
 }
 
 // Modal functions

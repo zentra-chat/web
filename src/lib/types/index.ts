@@ -48,6 +48,7 @@ export interface UserRelationship {
 export type InstanceSelectorMode = 'disabled' | 'auto' | 'show';
 
 export interface UserSettings {
+	compactMode?: boolean;
 	settings: Record<string, unknown> & {
 		instanceSelectorMode?: InstanceSelectorMode;
 		developerMode?: boolean;

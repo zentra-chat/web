@@ -28,7 +28,8 @@
 		banModalOpen,
 		banModalTargetId,
 		closeBanModal,
-		addToast
+		addToast,
+		compactMode
 	} from '$lib/stores/ui';
 	import InstanceSelector from '../instance/InstanceSelector.svelte';
 	import { getErrorMessage } from '$lib/utils/apiError';
@@ -81,6 +82,13 @@
 			.then((settings) => applyUserSettings(settings))
 			.catch((err) => console.error('Failed to load user settings:', err));
 
+	});
+
+	// Compact mode is applied on the document so every route and overlay picks it up
+	$effect(() => {
+		const root = document.documentElement;
+		root.toggleAttribute('data-compact', $compactMode);
+		return () => root.removeAttribute('data-compact');
 	});
 
 </script>

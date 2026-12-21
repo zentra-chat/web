@@ -45,6 +45,12 @@ body {
 	overflow-x: hidden;
 }
 
+/* Compact mode scales down Tailwind's spacing unit, tightening paddings, gaps
+   and row heights across the app while text stays the same size */
+[data-compact] {
+	--spacing: 0.2rem;
+}
+
 /* Interactive cursor styles */
 button:not(:disabled),
 a[href],

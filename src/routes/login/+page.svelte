@@ -16,6 +16,7 @@
 	import SEOMeta from '$lib/components/seo/SEOMeta.svelte';
 import AnimatedBackground from '$lib/components/layout/AnimatedBackground.svelte';
 	import { getErrorMessage, normalizeApiError } from '$lib/utils/apiError';
+	import type { InstancePublicInfo } from '$lib/types';
 	import { onMount } from 'svelte';
 
 	let login = $state('');
@@ -28,6 +29,22 @@ import AnimatedBackground from '$lib/components/layout/AnimatedBackground.svelte
 	let showInstanceModal = $state(false);
 	let pendingInvite = $state<string | null>(null);
 	let isAddAccountMode = $derived(browser && $page.url.searchParams.get('addAccount') === '1');
+	let instanceInfo = $state<InstancePublicInfo | null>(null);
+
+	$effect(() => {
+		if (!$activeInstance) {
+			instanceInfo = null;
+			return;
+		}
+		api
+			.getPublicInstanceInfo()
+			.then((info) => {
+				instanceInfo = info;
+			})
+			.catch(() => {
+				// Keep the default branding when the instance info is unavailable.
+			});
+	});
 
 	onMount(() => {
 		const authNotice = sessionStorage.getItem('zentra_auth_notice');
@@ -110,7 +127,11 @@ import AnimatedBackground from '$lib/components/layout/AnimatedBackground.svelte
 	}
 </script>
 
-<SEOMeta title="Login - Zentra" description="Sign in to your Zentra account." url="/login" />
+<SEOMeta
+	title={`Login - ${instanceInfo?.name ?? 'Zentra'}`}
+	description={`Sign in to your ${instanceInfo?.name ?? 'Zentra'} account.`}
+	url="/login"
+/>
 
 <div class="relative min-h-screen bg-background flex items-center justify-center p-4 overflow-hidden">
 	<AnimatedBackground particleCountDesktop={220} particleCountMobile={70} />
@@ -119,9 +140,14 @@ import AnimatedBackground from '$lib/components/layout/AnimatedBackground.svelte
 	<div class="relative z-10 w-full max-w-md">
 		<div class="text-center mb-8">
 			<a href={resolve("/")} class="inline-block">
-				<h1 class="text-4xl font-bold text-gradient glow-text">Zentra</h1>
+				<h1 class="text-4xl font-bold text-gradient glow-text">
+					{instanceInfo?.name ?? 'Zentra'}
+				</h1>
 			</a>
 			<p class="text-text-secondary mt-2">{isAddAccountMode ? 'Add another account' : 'Welcome back'}</p>
+			{#if instanceInfo?.description}
+				<p class="text-sm text-text-muted mt-1">{instanceInfo.description}</p>
+			{/if}
 		</div>
 
 		{#if isAddAccountMode}

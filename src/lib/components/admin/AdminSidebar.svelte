@@ -1,19 +1,30 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
+	import { resolve } from '$app/paths';
 	import {
 		LayoutDashboard,
 		Users,
 		Server,
-		Shield,
 		Puzzle,
 		FileText,
 		Settings,
 		BarChart3
 	} from 'lucide-svelte';
+	import { api } from '$lib/api';
+
+	type AdminRoute =
+		| '/admin'
+		| '/admin/analytics'
+		| '/admin/users'
+		| '/admin/servers'
+		| '/admin/plugins'
+		| '/admin/logs'
+		| '/admin/settings';
 
 	interface NavItem {
 		label: string;
-		href: string;
+		href: AdminRoute;
 		icon: typeof LayoutDashboard;
 		badge?: string;
 	}
@@ -29,6 +40,15 @@
 	];
 
 	let currentPath = $derived($page.url.pathname);
+	let instanceName = $state('Admin Panel');
+
+	onMount(async () => {
+		try {
+			instanceName = (await api.getPublicInstanceInfo()).name;
+		} catch {
+			// Keep the generic label when the instance info is unavailable.
+		}
+	});
 </script>
 
 <aside
@@ -36,23 +56,24 @@
 >
 	<div class="px-6 py-5 border-b border-border">
 		<div class="flex items-center gap-3">
-			<div>
-				<h1 class="text-sm font-semibold text-text-primary">Admin Panel</h1>
-				<p class="text-xs text-text-muted">Instance Management</p>
+			<div class="min-w-0">
+				<h1 class="text-sm font-semibold text-text-primary truncate">{instanceName}</h1>
+				<p class="text-xs text-text-muted">Admin Panel</p>
 			</div>
 		</div>
 	</div>
 
 	<nav class="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-		{#each navItems as item}
+		{#each navItems as item (item.href)}
+			{@const NavIcon = item.icon}
 			<a
-				href={item.href}
+				href={resolve(item.href)}
 				class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200
 					{currentPath === item.href
 						? 'bg-primary/10 text-primary'
 						: 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'}"
 			>
-				<svelte:component this={item.icon} size={18} />
+				<NavIcon size={18} />
 				<span>{item.label}</span>
 				{#if item.badge}
 					<span
@@ -67,7 +88,7 @@
 
 	<div class="px-6 py-4 border-t border-border space-y-1">
 		<a
-			href="/"
+			href={resolve('/')}
 			class="flex items-center gap-2 text-xs text-text-muted hover:text-text-secondary transition-colors"
 		>
 			<svg

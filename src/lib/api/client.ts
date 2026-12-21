@@ -53,6 +53,14 @@ import type {
 	AdminUserListItem,
 	AdminUserDetail,
 	AdminUpdateUserRequest,
+	AdminAuditLogEntry,
+	AdminPluginAuditLogEntry,
+	AuditLogFilters,
+	AdminPlugin,
+	AdminPluginInstallation,
+	AdminPluginSource,
+	AdminSetting,
+	InstancePublicInfo,
 	AnalyticsStats,
 	ServerInfo,
 	ServerConfig,
@@ -1590,6 +1598,151 @@ class ApiClient {
 		await this.request(`/admin/users/${userId}/restore`, {
 			method: 'POST'
 		});
+	}
+
+	// Admin audit log
+
+	async listAdminAuditLogs(
+		page = 1,
+		pageSize = 20,
+		filters: { action?: string; communityId?: string; actorId?: string; q?: string } = {}
+	): Promise<PaginatedResponse<AdminAuditLogEntry>> {
+		const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+		if (filters.action) params.set('action', filters.action);
+		if (filters.communityId) params.set('communityId', filters.communityId);
+		if (filters.actorId) params.set('actorId', filters.actorId);
+		if (filters.q) params.set('q', filters.q);
+		return await this.request<PaginatedResponse<AdminAuditLogEntry>>(
+			`/admin/audit-log?${params.toString()}`
+		);
+	}
+
+	async getAdminAuditLogFilters(): Promise<AuditLogFilters> {
+		const result = await this.request<ApiResponse<AuditLogFilters>>('/admin/audit-log/filters');
+		return result.data;
+	}
+
+	async listAdminPluginAuditLogs(
+		page = 1,
+		pageSize = 20,
+		filters: { communityId?: string; pluginId?: string; q?: string } = {}
+	): Promise<PaginatedResponse<AdminPluginAuditLogEntry>> {
+		const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+		if (filters.communityId) params.set('communityId', filters.communityId);
+		if (filters.pluginId) params.set('pluginId', filters.pluginId);
+		if (filters.q) params.set('q', filters.q);
+		return await this.request<PaginatedResponse<AdminPluginAuditLogEntry>>(
+			`/admin/plugin-audit-log?${params.toString()}`
+		);
+	}
+
+	// Admin plugin management
+
+	async listAdminPlugins(search = '', source = ''): Promise<AdminPlugin[]> {
+		const params = new URLSearchParams();
+		if (search) params.set('q', search);
+		if (source) params.set('source', source);
+		const query = params.toString();
+		const result = await this.request<ApiResponse<AdminPlugin[]>>(
+			`/admin/plugins${query ? `?${query}` : ''}`
+		);
+		return result.data ?? [];
+	}
+
+	async setAdminPluginVerified(pluginId: string, isVerified: boolean): Promise<void> {
+		await this.request(`/admin/plugins/${pluginId}`, {
+			method: 'PATCH',
+			body: JSON.stringify({ isVerified })
+		});
+	}
+
+	async listAdminPluginInstallations(
+		page = 1,
+		pageSize = 20,
+		filters: { communityId?: string; pluginId?: string; enabled?: string } = {}
+	): Promise<PaginatedResponse<AdminPluginInstallation>> {
+		const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+		if (filters.communityId) params.set('communityId', filters.communityId);
+		if (filters.pluginId) params.set('pluginId', filters.pluginId);
+		if (filters.enabled) params.set('enabled', filters.enabled);
+		return await this.request<PaginatedResponse<AdminPluginInstallation>>(
+			`/admin/plugins/installations?${params.toString()}`
+		);
+	}
+
+	async setAdminPluginInstallationEnabled(
+		installationId: string,
+		enabled: boolean
+	): Promise<void> {
+		await this.request(`/admin/plugins/installations/${installationId}`, {
+			method: 'PATCH',
+			body: JSON.stringify({ enabled })
+		});
+	}
+
+	async deleteAdminPluginInstallation(installationId: string): Promise<void> {
+		await this.request(`/admin/plugins/installations/${installationId}`, {
+			method: 'DELETE'
+		});
+	}
+
+	async listAdminPluginSources(): Promise<AdminPluginSource[]> {
+		const result = await this.request<ApiResponse<AdminPluginSource[]>>(
+			'/admin/plugins/sources'
+		);
+		return result.data ?? [];
+	}
+
+	async removeAdminPluginSource(sourceId: string): Promise<void> {
+		await this.request(`/admin/plugins/sources/${sourceId}`, {
+			method: 'DELETE'
+		});
+	}
+
+	async syncAdminPluginSource(url: string): Promise<number> {
+		const result = await this.request<ApiResponse<{ synced: number }>>(
+			'/admin/plugins/sources/sync',
+			{
+				method: 'POST',
+				body: JSON.stringify({ url })
+			}
+		);
+		return result.data.synced;
+	}
+
+	// Instance settings
+
+	async getAdminSettings(): Promise<AdminSetting[]> {
+		const result = await this.request<ApiResponse<AdminSetting[]>>('/admin/settings');
+		return result.data ?? [];
+	}
+
+	async updateAdminSettings(values: Record<string, unknown>): Promise<AdminSetting[]> {
+		const result = await this.request<ApiResponse<{ updated: string[]; settings: AdminSetting[] }>>(
+			'/admin/settings',
+			{
+				method: 'PATCH',
+				body: JSON.stringify({ values })
+			}
+		);
+		return result.data.settings;
+	}
+
+	async resetAdminSetting(key: string): Promise<AdminSetting[]> {
+		const result = await this.request<ApiResponse<AdminSetting[]>>(
+			`/admin/settings/${encodeURIComponent(key)}`,
+			{ method: 'DELETE' }
+		);
+		return result.data ?? [];
+	}
+
+	async getPublicInstanceInfo(): Promise<InstancePublicInfo> {
+		const result = await this.request<ApiResponse<InstancePublicInfo>>(
+			'/public/instance',
+			{},
+			false
+		);
+		return result.data;
 	}
 
 	// Server management endpoints

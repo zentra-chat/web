@@ -9,11 +9,8 @@
 		Cpu,
 		Clock,
 		Calendar,
-		ToggleLeft,
 		Wifi,
 		WifiOff,
-		AlertTriangle,
-		Save,
 		Play,
 		CheckCircle,
 		XCircle,
@@ -22,17 +19,12 @@
 		Settings
 	} from 'lucide-svelte';
 	import { api } from '$lib/api';
-	import { maintenanceMode, showToast } from '$lib/stores/ui';
+	import { showToast } from '$lib/stores/ui';
 	import Button from '$lib/components/ui/Button.svelte';
-	import type { ServerInfo, ServerConfig, ServerUpdateStatus } from '$lib/types';
+	import type { ServerInfo, ServerUpdateStatus } from '$lib/types';
 
 	let serverInfo: ServerInfo | null = $state(null);
-	let serverConfig: ServerConfig | null = $state(null);
 	let loading = $state(true);
-	let saving = $state(false);
-
-	let maintenanceEnabled = $state(false);
-	let maintenanceMessage = $state('');
 
 	let updaterRunning = $state(false);
 	let activeStatus: ServerUpdateStatus | null = $state(null);
@@ -42,15 +34,11 @@
 
 	onMount(async () => {
 		try {
-			const [info, config, statuses] = await Promise.all([
+			const [info, statuses] = await Promise.all([
 				api.getServerInfo(),
-				api.getServerConfig(),
 				api.listServerUpdateStatuses()
 			]);
 			serverInfo = info;
-			serverConfig = config;
-			maintenanceEnabled = config.maintenanceMode;
-			maintenanceMessage = config.maintenanceMessage ?? '';
 			updateStatuses = statuses;
 
 			const running = statuses.find(s => s.status === 'running' || s.status === 'pending');
@@ -153,27 +141,6 @@
 		}
 	}
 
-	async function saveMaintenance() {
-		saving = true;
-		try {
-			const result = await api.updateServerConfig({
-				maintenanceEnabled,
-				maintenanceMessage: maintenanceMessage || undefined
-			});
-			serverConfig = result;
-			maintenanceMode.set({
-				active: result.maintenanceMode,
-				message: result.maintenanceMessage ?? ''
-			});
-			showToast('success', maintenanceEnabled ? 'Maintenance mode enabled' : 'Maintenance mode disabled');
-		} catch (e) {
-			showToast('error', 'Failed to update server config');
-			console.error(e);
-		} finally {
-			saving = false;
-		}
-	}
-
 	async function refreshServerInfo() {
 		try {
 			serverInfo = await api.getServerInfo();
@@ -192,10 +159,8 @@
 			<p class="text-sm text-text-muted mt-1">View and manage your instance configuration</p>
 		</div>
 		<Button variant="secondary" size="sm" onclick={refreshServerInfo}>
-			{#snippet children()}
-				<RefreshCw size={14} />
-				Refresh
-			{/snippet}
+			<RefreshCw size={14} />
+			Refresh
 		</Button>
 	</div>
 
@@ -352,131 +317,6 @@
 			</div>
 		</div>
 
-		<!-- Configuration -->
-		<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-			<!-- Feature Toggles -->
-			<div class="bg-surface border border-border rounded-xl p-6">
-				<div class="flex items-center gap-3 mb-5">
-					<div class="p-2 rounded-lg bg-accent/10">
-						<ToggleLeft size={20} class="text-accent" />
-					</div>
-					<h2 class="text-lg font-semibold text-text-primary">Feature Configuration</h2>
-				</div>
-
-				<div class="space-y-3">
-					<div class="flex items-center justify-between py-3 px-4 rounded-lg bg-background/50">
-						<div>
-							<p class="text-sm font-medium text-text-primary">Registration</p>
-							<p class="text-xs text-text-muted">Allow new users to register</p>
-						</div>
-						<div
-							class="relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer
-								{serverConfig?.registrationOpen ? 'bg-green-500' : 'bg-border'}"
-						>
-							<span
-								class="inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform
-									{serverConfig?.registrationOpen ? 'translate-x-[18px]' : 'translate-x-[3px]'}"
-							></span>
-						</div>
-					</div>
-
-					<div class="flex items-center justify-between py-3 px-4 rounded-lg bg-background/50">
-						<div>
-							<p class="text-sm font-medium text-text-primary">Captcha</p>
-							<p class="text-xs text-text-muted">Require captcha on registration</p>
-						</div>
-						<div
-							class="relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer
-								{serverConfig?.captchaEnabled ? 'bg-green-500' : 'bg-border'}"
-						>
-							<span
-								class="inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform
-									{serverConfig?.captchaEnabled ? 'translate-x-[18px]' : 'translate-x-[3px]'}"
-							></span>
-						</div>
-					</div>
-
-					<div class="flex items-center justify-between py-3 px-4 rounded-lg bg-background/50">
-						<div>
-							<p class="text-sm font-medium text-text-primary">Email Verification</p>
-							<p class="text-xs text-text-muted">Require email verification for new accounts</p>
-						</div>
-						<div
-							class="relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer
-								{serverConfig?.emailVerificationRequired ? 'bg-green-500' : 'bg-border'}"
-						>
-							<span
-								class="inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform
-									{serverConfig?.emailVerificationRequired ? 'translate-x-[18px]' : 'translate-x-[3px]'}"
-							></span>
-						</div>
-					</div>
-				</div>
-
-				<div class="mt-4 px-4 py-3 rounded-lg bg-warning/5 border border-warning/20">
-					<div class="flex items-start gap-2">
-						<AlertTriangle size={14} class="text-warning mt-0.5 shrink-0" />
-						<p class="text-xs text-text-muted">
-							Feature toggles are read-only and reflect the current server configuration.
-							Changes require updating environment variables and restarting the server.
-						</p>
-					</div>
-				</div>
-			</div>
-
-			<!-- Maintenance Mode -->
-			<div class="bg-surface border border-border rounded-xl p-6">
-				<div class="flex items-center gap-3 mb-5">
-					<div class="p-2 rounded-lg {maintenanceEnabled ? 'bg-danger/10' : 'bg-surface-hover'}">
-						<AlertTriangle size={20} class={maintenanceEnabled ? 'text-danger' : 'text-text-muted'} />
-					</div>
-					<h2 class="text-lg font-semibold text-text-primary">Maintenance Mode</h2>
-				</div>
-
-				<div class="space-y-4">
-					<div class="flex items-center justify-between">
-						<div>
-							<p class="text-sm font-medium text-text-primary">Enable Maintenance</p>
-							<p class="text-xs text-text-muted">Block access and show a maintenance message</p>
-						</div>
-						<button
-							onclick={() => { maintenanceEnabled = !maintenanceEnabled; }}
-							aria-label={maintenanceEnabled ? 'Disable maintenance mode' : 'Enable maintenance mode'}
-							class="relative inline-flex h-6 w-11 items-center rounded-full transition-colors
-								{maintenanceEnabled ? 'bg-danger' : 'bg-border'}"
-						>
-							<span
-								class="inline-block h-4 w-4 transform rounded-full bg-white transition-transform
-									{maintenanceEnabled ? 'translate-x-[26px]' : 'translate-x-[4px]'}"
-							></span>
-						</button>
-					</div>
-
-					{#if maintenanceEnabled}
-						<div>
-							<label for="maintenance-message" class="block text-xs font-medium text-text-muted mb-1.5">
-								Maintenance Message
-							</label>
-							<textarea
-								id="maintenance-message"
-								bind:value={maintenanceMessage}
-								placeholder="We are currently undergoing maintenance. Please check back shortly."
-								rows={3}
-								class="w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all resize-none"
-							></textarea>
-						</div>
-					{/if}
-
-					<Button onclick={saveMaintenance} loading={saving} disabled={!maintenanceEnabled && serverConfig?.maintenanceMode === maintenanceEnabled}>
-						{#snippet children()}
-							<Save size={14} />
-							Save Changes
-						{/snippet}
-					</Button>
-				</div>
-			</div>
-		</div>
-
 		<!-- Updates -->
 		<div class="mt-6">
 			<div class="bg-surface border border-border rounded-xl p-6">
@@ -489,22 +329,16 @@
 
 				<div class="flex flex-wrap gap-3 mb-6">
 					<Button variant="secondary" size="sm" onclick={() => triggerUpdate('backend')} disabled={updaterRunning}>
-						{#snippet children()}
-							<Terminal size={14} />
-							Update Backend
-						{/snippet}
+						<Terminal size={14} />
+						Update Backend
 					</Button>
 					<Button variant="secondary" size="sm" onclick={() => triggerUpdate('frontend')} disabled={updaterRunning}>
-						{#snippet children()}
-							<Terminal size={14} />
-							Update Frontend
-						{/snippet}
+						<Terminal size={14} />
+						Update Frontend
 					</Button>
 					<Button variant="primary" size="sm" onclick={() => triggerUpdate('all')} disabled={updaterRunning}>
-						{#snippet children()}
-							<Play size={14} />
-							Update All
-						{/snippet}
+						<Play size={14} />
+						Update All
 					</Button>
 				</div>
 
@@ -546,7 +380,7 @@
 				{#if updateStatuses.length > 0}
 					<div class="space-y-2">
 						<h3 class="text-xs font-medium text-text-muted uppercase tracking-wider mb-3">History</h3>
-						{#each updateStatuses.filter(s => s.id !== activeStatus?.id).slice(0, 5) as status}
+						{#each updateStatuses.filter(s => s.id !== activeStatus?.id).slice(0, 5) as status (status.id)}
 							<div class="flex items-center justify-between py-2 px-3 rounded-lg bg-background/50">
 								<div class="flex items-center gap-2">
 									{#if status.status === 'completed'}

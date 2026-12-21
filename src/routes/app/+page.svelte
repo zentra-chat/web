@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import ChannelView from '$lib/components/chat/channels/ChannelView.svelte';
 	import DMHome from '$lib/components/dm/DMHome.svelte';
 	import { Spinner } from '$lib/components/ui';
@@ -9,7 +8,7 @@
 		activeCommunityId,
 		activeChannel,
 		communitiesCache,
-		setCommunities,
+		isLoadingCommunities,
 		setActiveCommunity,
 		setActiveChannel
 	} from '$lib/stores/community';
@@ -19,80 +18,21 @@
 	import { mergeServerDefinitions } from '$lib/channelTypes';
 	import { loadCommunityPluginFrontends, resetPluginRuntimeCache } from '$lib/pluginRuntime';
 
-	let isLoadingCommunities = $state(true);
-	let loadingCommunitiesForInstanceId = $state<string | null>(null);
-	let communityRetryAfterByInstance = $state<Record<string, number>>({});
-	let communitiesLoadedByInstance = $state<Record<string, boolean>>({});
-
-	onMount(() => {
-		isLoadingCommunities = false;
-	});
-
+	// Per-instance setup that is independent of the community list.
+	let sideDataInstanceId: string | null = null;
 	$effect(() => {
 		const instance = $activeInstance;
-		if (!instance) return;
+		if (!instance || sideDataInstanceId === instance.id) return;
+		sideDataInstanceId = instance.id;
 
 		resetPluginRuntimeCache();
+		loadCustomEmojis();
 
-		if (communitiesLoadedByInstance[instance.id]) {
-			isLoadingCommunities = false;
-			return;
-		}
-
-		const cachedCommunities = $communitiesCache[instance.id] || [];
-		if (cachedCommunities.length > 0) {
-			isLoadingCommunities = false;
-			return;
-		}
-
-		if (loadingCommunitiesForInstanceId === instance.id) {
-			return;
-		}
-
-		const retryAfter = communityRetryAfterByInstance[instance.id] || 0;
-		if (Date.now() < retryAfter) {
-			isLoadingCommunities = false;
-			return;
-		}
-
-		isLoadingCommunities = true;
-		loadingCommunitiesForInstanceId = instance.id;
-		api.getCommunities()
-			.then((communities) => {
-				const list = communities || [];
-				setCommunities(list);
-				communitiesLoadedByInstance = {
-					...communitiesLoadedByInstance,
-					[instance.id]: true
-				};
-				communityRetryAfterByInstance = {
-					...communityRetryAfterByInstance,
-					[instance.id]: 0
-				};
-				// Load custom emojis once communities are fetched
-				loadCustomEmojis();
-
-				// Fetch channel type definitions and merge with the frontend registry.
-				// This picks up any plugin-registered types that only exist server-side.
-				api.getChannelTypes()
-					.then((defs) => mergeServerDefinitions(defs))
-					.catch((err) => console.warn('Could not load channel type definitions:', err));
-			})
-			.catch((err) => {
-				console.error('Failed to load communities:', err);
-				communitiesLoadedByInstance = {
-					...communitiesLoadedByInstance,
-					[instance.id]: false
-				};
-				communityRetryAfterByInstance = {
-					...communityRetryAfterByInstance,
-					[instance.id]: Date.now() + 5000
-				};
-			})
-			.finally(() => {
-				loadingCommunitiesForInstanceId = null;
-				isLoadingCommunities = false;
-			});
+		// Fetch channel type definitions and merge with the frontend registry.
+		// This picks up any plugin-registered types that only exist server-side.
+		api.getChannelTypes()
+			.then((defs) => mergeServerDefinitions(defs))
+			.catch((err) => console.warn('Could not load channel type definitions:', err));
 	});
 
 	$effect(() => {
@@ -125,7 +65,7 @@
 	});
 </script>
 
-{#if isLoadingCommunities}
+{#if $isLoadingCommunities}
 	<div class="flex-1 flex items-center justify-center">
 		<Spinner size="lg" />
 	</div>

@@ -182,6 +182,46 @@ export function setCommunities(communities: Community[]): void {
 	}));
 }
 
+// Communities load once per instance; failed attempts back off before retrying.
+let communitiesRequest: { instanceId: string; promise: Promise<void> } | null = null;
+let communitiesRetryAfter: Record<string, number> = {};
+
+export function loadCommunities(options?: { force?: boolean }): Promise<void> {
+	const instance = get(activeInstance);
+	if (!instance) return Promise.resolve();
+
+	const force = options?.force ?? false;
+	const cached = get(communitiesCache)[instance.id];
+
+	if (!force && cached) return Promise.resolve();
+	if (communitiesRequest?.instanceId === instance.id) return communitiesRequest.promise;
+	if (!force && Date.now() < (communitiesRetryAfter[instance.id] || 0)) return Promise.resolve();
+
+	isLoadingCommunities.set(true);
+
+	const promise = api
+		.getMyCommunities()
+		.then((communities) => {
+			communitiesCache.update((cache) => ({
+				...cache,
+				[instance.id]: communities || []
+			}));
+			communitiesRetryAfter = { ...communitiesRetryAfter, [instance.id]: 0 };
+		})
+		.catch((err) => {
+			console.error('Failed to load communities:', err);
+			communitiesRetryAfter = { ...communitiesRetryAfter, [instance.id]: Date.now() + 5000 };
+		})
+		.finally(() => {
+			if (communitiesRequest?.instanceId !== instance.id) return;
+			communitiesRequest = null;
+			isLoadingCommunities.set(false);
+		});
+
+	communitiesRequest = { instanceId: instance.id, promise };
+	return promise;
+}
+
 export function addCommunity(community: Community): void {
 	const instance = get(activeInstance);
 	if (!instance) return;

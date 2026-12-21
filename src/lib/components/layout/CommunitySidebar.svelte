@@ -11,7 +11,8 @@
 		communitiesCache,
 		activeCommunityId,
 		selectCommunity,
-		isLoadingCommunities
+		isLoadingCommunities,
+		loadCommunities
 	} from '$lib/stores/community';
 	import {
 		isMobileMenuOpen,
@@ -82,21 +83,7 @@
 	$effect(() => {
 		const instance = $activeInstance;
 		if (!instance) return;
-
-		isLoadingCommunities.set(true);
-		api.getMyCommunities()
-			.then((list) => {
-				communitiesCache.update((cache) => ({
-					...cache,
-					[instance.id]: list || []
-				}));
-			})
-			.catch((err) => {
-				console.error('Failed to load communities:', err);
-			})
-			.finally(() => {
-				isLoadingCommunities.set(false);
-			});
+		loadCommunities();
 	});
 
 	function handleCommunityClick(community: Community) {
@@ -128,20 +115,6 @@
 			addToast({ type: 'error', message: 'Failed to copy server ID' });
 		}
 		contextMenu = null;
-	}
-
-	async function reloadCommunities() {
-		const instance = $activeInstance;
-		if (!instance) return;
-		try {
-			const list = await api.getMyCommunities();
-			communitiesCache.update((cache) => ({
-				...cache,
-				[instance.id]: list || []
-			}));
-		} catch (err) {
-			console.error('Failed to reload communities:', err);
-		}
 	}
 
 	function handleCommunityDragStart(event: DragEvent, communityId: string) {
@@ -205,7 +178,7 @@
 			}
 		} catch (err: unknown) {
 			console.error('Failed to reorder communities:', err);
-			await reloadCommunities();
+			await loadCommunities({ force: true });
 		} finally {
 			isReorderingCommunities = false;
 		}

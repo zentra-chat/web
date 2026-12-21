@@ -540,13 +540,13 @@ class ApiClient {
 		});
 	}
 
-	async enable2FA(): Promise<{ secret: string; qrCode: string }> {
-		const result = await this.request<ApiResponse<{ secret: string; qrCode: string }>>(
-			'/auth/2fa/enable',
-			{
-				method: 'POST'
-			}
-		);
+	async enable2FA(password: string): Promise<{ secret: string; otpUri: string; qrCode: string }> {
+		const result = await this.request<
+			ApiResponse<{ secret: string; otpUri: string; qrCode: string }>
+		>('/auth/2fa/enable', {
+			method: 'POST',
+			body: JSON.stringify({ password })
+		});
 		return result.data;
 	}
 
@@ -558,11 +558,22 @@ class ApiClient {
 		return result.data;
 	}
 
-	async disable2FA(code: string): Promise<void> {
+	async disable2FA(password: string, code: string): Promise<void> {
 		await this.request('/auth/2fa/disable', {
 			method: 'POST',
-			body: JSON.stringify({ code })
+			body: JSON.stringify({ password, code })
 		});
+	}
+
+	async regenerateBackupCodes(password: string, code: string): Promise<{ backupCodes: string[] }> {
+		const result = await this.request<ApiResponse<{ backupCodes: string[] }>>(
+			'/auth/2fa/backup-codes',
+			{
+				method: 'POST',
+				body: JSON.stringify({ password, code })
+			}
+		);
+		return result.data;
 	}
 
 	// Community endpoints
@@ -1596,6 +1607,12 @@ class ApiClient {
 
 	async restoreAdminUser(userId: string): Promise<void> {
 		await this.request(`/admin/users/${userId}/restore`, {
+			method: 'POST'
+		});
+	}
+
+	async resetAdminUser2FA(userId: string): Promise<void> {
+		await this.request(`/admin/users/${userId}/reset-2fa`, {
 			method: 'POST'
 		});
 	}

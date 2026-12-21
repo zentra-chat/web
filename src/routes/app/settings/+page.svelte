@@ -2,8 +2,8 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { Input, Textarea, Button, Spinner, Avatar } from '$lib/components/ui';
-	import { Image, X, Trash, LogOut, Clock } from 'lucide-svelte';
+	import { Input, Textarea, Button, Spinner, Avatar, Modal } from '$lib/components/ui';
+	import { Image, X, Trash, LogOut, Clock, Copy, Check, Download, ShieldCheck } from 'lucide-svelte';
 	import {
 		addToast,
 		instanceSelectorMode,
@@ -119,31 +119,170 @@
 	}
 
 	async function handleToggle2FA() {
-		if ($currentUser?.twoFactorEnabled) {
-			const code = prompt('Enter 2FA code to disable:');
-			if (!code) return;
-			try {
-				await api.disable2FA(code);
-				updateCurrentUser({ twoFactorEnabled: false });
-				addToast({ type: 'success', message: '2FA disabled' });
-			} catch {
-				addToast({ type: 'error', message: 'Failed to disable 2FA' });
-			}
-		} else {
-			try {
-				const { secret } = await api.enable2FA();
-				alert(`2FA Secret: ${secret}\n\nPlease enter this into your authenticator app.`);
-				const code = prompt('Enter verification code from app:');
-				if (!code) return;
+		openTwoFactorModal();
+	}
 
-				await api.verify2FA(code);
-				updateCurrentUser({ twoFactorEnabled: true });
-				addToast({ type: 'success', message: '2FA enabled successfully!' });
-			} catch (err) {
-				console.error('Failed to enable 2FA:', err);
-				addToast({ type: 'error', message: getErrorMessage(err, 'Failed to enable 2FA') });
-			}
+	type TwoFactorView =
+		| 'confirm'
+		| 'setup'
+		| 'backup-codes'
+		| 'manage'
+		| 'disable'
+		| 'regenerate';
+	let twoFactorModalOpen = $state(false);
+	let twoFactorView = $state<TwoFactorView>('manage');
+	let twoFactorSetup = $state<{ secret: string; qrCode: string } | null>(null);
+	let twoFactorCode = $state('');
+	let twoFactorPassword = $state('');
+	let twoFactorBackupCodes = $state<string[]>([]);
+	let twoFactorError = $state('');
+	let twoFactorLoading = $state(false);
+	let copiedBackupCodes = $state(false);
+	let twoFactorTitle = $derived(
+		twoFactorView === 'setup'
+			? 'Set up two-factor authentication'
+			: twoFactorView === 'backup-codes'
+				? 'Save your backup codes'
+				: twoFactorView === 'disable'
+					? 'Disable two-factor authentication'
+					: twoFactorView === 'regenerate'
+						? 'Regenerate backup codes'
+						: 'Two-factor authentication'
+	);
+
+	function openTwoFactorModal() {
+		twoFactorError = '';
+		twoFactorCode = '';
+		twoFactorPassword = '';
+		twoFactorBackupCodes = [];
+		twoFactorSetup = null;
+		copiedBackupCodes = false;
+		twoFactorModalOpen = true;
+		if ($currentUser?.twoFactorEnabled) {
+			twoFactorView = 'manage';
+		} else {
+			twoFactorView = 'confirm';
 		}
+	}
+
+	function closeTwoFactorModal() {
+		twoFactorModalOpen = false;
+		twoFactorSetup = null;
+		twoFactorBackupCodes = [];
+		twoFactorCode = '';
+		twoFactorPassword = '';
+		twoFactorError = '';
+	}
+
+	async function startTwoFactorSetup() {
+		if (!twoFactorPassword) {
+			twoFactorError = 'Enter your password to continue';
+			return;
+		}
+		twoFactorLoading = true;
+		twoFactorError = '';
+		try {
+			twoFactorSetup = await api.enable2FA(twoFactorPassword);
+			twoFactorPassword = '';
+			twoFactorView = 'setup';
+		} catch (err) {
+			twoFactorError = getErrorMessage(err, 'Failed to start 2FA setup');
+		} finally {
+			twoFactorLoading = false;
+		}
+	}
+
+	async function confirmTwoFactorSetup() {
+		const code = twoFactorCode.trim();
+		if (!/^\d{6}$/.test(code)) {
+			twoFactorError = 'Enter the 6-digit code from your authenticator app';
+			return;
+		}
+		twoFactorLoading = true;
+		twoFactorError = '';
+		try {
+			const { backupCodes } = await api.verify2FA(code);
+			twoFactorBackupCodes = backupCodes;
+			twoFactorCode = '';
+			twoFactorView = 'backup-codes';
+			updateCurrentUser({ twoFactorEnabled: true });
+			addToast({ type: 'success', message: 'Two-factor authentication enabled' });
+		} catch (err) {
+			twoFactorError = getErrorMessage(err, 'Failed to verify code');
+		} finally {
+			twoFactorLoading = false;
+		}
+	}
+
+	async function confirmTwoFactorDisable() {
+		if (!twoFactorPassword || !twoFactorCode.trim()) {
+			twoFactorError = 'Enter your password and a 2FA or backup code';
+			return;
+		}
+		twoFactorLoading = true;
+		twoFactorError = '';
+		try {
+			await api.disable2FA(twoFactorPassword, twoFactorCode.trim());
+			updateCurrentUser({ twoFactorEnabled: false });
+			addToast({ type: 'success', message: 'Two-factor authentication disabled' });
+			closeTwoFactorModal();
+		} catch (err) {
+			twoFactorError = getErrorMessage(err, 'Failed to disable 2FA');
+		} finally {
+			twoFactorLoading = false;
+		}
+	}
+
+	async function regenerateTwoFactorCodes() {
+		if (!twoFactorPassword || !twoFactorCode.trim()) {
+			twoFactorError = 'Enter your password and a 2FA or backup code';
+			return;
+		}
+		twoFactorLoading = true;
+		twoFactorError = '';
+		try {
+			const { backupCodes } = await api.regenerateBackupCodes(
+				twoFactorPassword,
+				twoFactorCode.trim()
+			);
+			twoFactorBackupCodes = backupCodes;
+			twoFactorCode = '';
+			twoFactorPassword = '';
+			copiedBackupCodes = false;
+			twoFactorView = 'backup-codes';
+			addToast({ type: 'success', message: 'New backup codes generated' });
+		} catch (err) {
+			twoFactorError = getErrorMessage(err, 'Failed to regenerate backup codes');
+		} finally {
+			twoFactorLoading = false;
+		}
+	}
+
+	async function copyBackupCodes() {
+		try {
+			await navigator.clipboard.writeText(twoFactorBackupCodes.join('\n'));
+			copiedBackupCodes = true;
+			setTimeout(() => (copiedBackupCodes = false), 2000);
+		} catch {
+			addToast({ type: 'error', message: 'Failed to copy backup codes' });
+		}
+	}
+
+	function downloadBackupCodes() {
+		const content = [
+			'Zentra backup codes',
+			`Generated for @${$currentUser?.username ?? 'account'}`,
+			'',
+			'Each code can be used once to sign in or manage 2FA.',
+			'',
+			...twoFactorBackupCodes
+		].join('\n');
+		const url = URL.createObjectURL(new Blob([content], { type: 'text/plain' }));
+		const link = document.createElement('a');
+		link.href = url;
+		link.download = 'zentra-backup-codes.txt';
+		link.click();
+		URL.revokeObjectURL(url);
 	}
 
 	async function saveAppearanceSettings(mode: InstanceSelectorMode) {
@@ -555,7 +694,7 @@
 
 						<div>
 							<h3 class="text-lg font-semibold text-text-primary mb-2">Two-Factor Authentication</h3>
-							<p class="text-sm text-text-muted mb-2">Add an extra layer of security to your account</p>
+							<p class="text-sm text-text-muted mb-2">{$currentUser?.twoFactorEnabled ? 'Two-factor authentication is enabled. Manage your authenticator and backup codes here.' : 'Add an extra layer of security to your account.'}</p>
 							<Button variant="secondary" onclick={handleToggle2FA}>{$currentUser?.twoFactorEnabled ? 'Manage 2FA' : 'Enable 2FA'}</Button>
 						</div>
 
@@ -703,4 +842,194 @@
 			</div>
 		</div>
 	</div>
+
+	<Modal
+		isOpen={twoFactorModalOpen}
+		title={twoFactorTitle}
+		size="sm"
+		onclose={closeTwoFactorModal}
+	>
+		{#if twoFactorView === 'confirm'}
+			<div class="space-y-4">
+				<p class="text-sm text-text-secondary">
+					Confirm your password to start setting up two-factor authentication.
+				</p>
+				<Input
+					type="password"
+					label="Password"
+					bind:value={twoFactorPassword}
+					autocomplete="current-password"
+					onkeydown={(e) => e.key === 'Enter' && startTwoFactorSetup()}
+				/>
+				{#if twoFactorError}
+					<p class="text-sm text-danger">{twoFactorError}</p>
+				{/if}
+				<div class="flex justify-end gap-2">
+					<Button variant="ghost" onclick={closeTwoFactorModal}>Cancel</Button>
+					<Button onclick={startTwoFactorSetup} loading={twoFactorLoading}>Continue</Button>
+				</div>
+			</div>
+		{:else if twoFactorView === 'setup'}
+			<div class="space-y-5">
+				{#if !twoFactorSetup}
+					<div class="flex justify-center py-8">
+						{#if twoFactorError}
+							<p class="text-sm text-danger">{twoFactorError}</p>
+						{:else}
+							<Spinner />
+						{/if}
+					</div>
+				{:else}
+					<div class="flex flex-col items-center gap-5 sm:flex-row sm:items-start">
+						<img
+							src={twoFactorSetup.qrCode}
+							alt="QR code for your authenticator app"
+							class="h-40 w-40 shrink-0 rounded-lg border border-border bg-white p-2"
+						/>
+						<div class="min-w-0 space-y-2 text-sm text-text-secondary">
+							<p>Scan this QR code with an authenticator app like Aegis, 1Password or Google Authenticator.</p>
+							<p class="text-text-muted">Can't scan it? Enter this key manually:</p>
+							<code class="block rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs break-all text-text-primary">{twoFactorSetup.secret}</code>
+						</div>
+					</div>
+					<Input
+						label="Verification code"
+						bind:value={twoFactorCode}
+						placeholder="000000"
+						maxlength={6}
+						autocomplete="one-time-code"
+						onkeydown={(e) => e.key === 'Enter' && confirmTwoFactorSetup()}
+					/>
+					{#if twoFactorError}
+						<p class="text-sm text-danger">{twoFactorError}</p>
+					{/if}
+				{/if}
+				<div class="flex justify-end gap-2">
+					<Button variant="ghost" onclick={closeTwoFactorModal}>Cancel</Button>
+					<Button
+						onclick={confirmTwoFactorSetup}
+						loading={twoFactorLoading}
+						disabled={!twoFactorSetup}
+					>
+						Verify and enable
+					</Button>
+				</div>
+			</div>
+		{:else if twoFactorView === 'backup-codes'}
+			<div class="space-y-5">
+				<p class="text-sm text-text-secondary">
+					Store these codes somewhere safe. Each one can be used once if you lose
+					access to your authenticator app. They won't be shown again.
+				</p>
+				<div
+					class="grid grid-cols-2 gap-2 rounded-lg border border-border bg-background p-3 font-mono text-sm text-text-primary"
+				>
+					{#each twoFactorBackupCodes as backupCode (backupCode)}
+						<span>{backupCode}</span>
+					{/each}
+				</div>
+				<div class="flex flex-wrap justify-end gap-2">
+					<Button variant="secondary" onclick={copyBackupCodes}>
+						{#if copiedBackupCodes}<Check size={16} />Copied{:else}<Copy size={16} />Copy{/if}
+					</Button>
+					<Button variant="secondary" onclick={downloadBackupCodes}>
+						<Download size={16} />Download
+					</Button>
+					<Button onclick={closeTwoFactorModal}>I saved my codes</Button>
+				</div>
+			</div>
+		{:else if twoFactorView === 'disable'}
+			<div class="space-y-4">
+				<p class="text-sm text-text-secondary">
+					Disabling 2FA makes your account less secure. Confirm with your password and a
+					code from your authenticator app or a backup code.
+				</p>
+				<Input
+					type="password"
+					label="Password"
+					bind:value={twoFactorPassword}
+					autocomplete="current-password"
+				/>
+				<Input
+					label="2FA or backup code"
+					bind:value={twoFactorCode}
+					placeholder="000000 or XXXX-XXXX-XXXX"
+					autocomplete="one-time-code"
+				/>
+				{#if twoFactorError}
+					<p class="text-sm text-danger">{twoFactorError}</p>
+				{/if}
+				<div class="flex justify-end gap-2">
+					<Button variant="ghost" onclick={() => (twoFactorView = 'manage')}>Back</Button>
+					<Button variant="danger" onclick={confirmTwoFactorDisable} loading={twoFactorLoading}>
+						Disable 2FA
+					</Button>
+				</div>
+			</div>
+		{:else if twoFactorView === 'regenerate'}
+			<div class="space-y-4">
+				<p class="text-sm text-text-secondary">
+					Your current backup codes stop working once new ones are generated. Confirm
+					with your password and a code from your authenticator app or a backup code.
+				</p>
+				<Input
+					type="password"
+					label="Password"
+					bind:value={twoFactorPassword}
+					autocomplete="current-password"
+				/>
+				<Input
+					label="2FA or backup code"
+					bind:value={twoFactorCode}
+					placeholder="000000 or XXXX-XXXX-XXXX"
+					autocomplete="one-time-code"
+				/>
+				{#if twoFactorError}
+					<p class="text-sm text-danger">{twoFactorError}</p>
+				{/if}
+				<div class="flex justify-end gap-2">
+					<Button variant="ghost" onclick={() => (twoFactorView = 'manage')}>Back</Button>
+					<Button onclick={regenerateTwoFactorCodes} loading={twoFactorLoading}>
+						Generate new codes
+					</Button>
+				</div>
+			</div>
+		{:else}
+			<div class="space-y-5">
+				<div class="flex items-center gap-3 rounded-lg border border-border bg-background p-3">
+					<ShieldCheck size={20} class="text-success" />
+					<div>
+						<p class="text-sm font-medium text-text-primary">Two-factor authentication is on</p>
+						<p class="text-xs text-text-muted">
+							You'll be asked for a code from your authenticator app when signing in.
+						</p>
+					</div>
+				</div>
+				<div class="flex flex-wrap gap-2">
+					<Button
+						variant="secondary"
+						onclick={() => {
+							twoFactorView = 'regenerate';
+							twoFactorCode = '';
+							twoFactorPassword = '';
+							twoFactorError = '';
+						}}
+					>
+						Regenerate backup codes
+					</Button>
+					<Button
+						variant="danger"
+						onclick={() => {
+							twoFactorView = 'disable';
+							twoFactorCode = '';
+							twoFactorPassword = '';
+							twoFactorError = '';
+						}}
+					>
+						Disable 2FA
+					</Button>
+				</div>
+			</div>
+		{/if}
+	</Modal>
 </div>

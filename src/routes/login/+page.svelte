@@ -208,13 +208,15 @@ import AnimatedBackground from '$lib/components/layout/AnimatedBackground.svelte
 				{:else}
 					<div class="text-center mb-4">
 						<Lock size={32} class="mx-auto mb-2 text-primary" />
-						<p class="text-text-secondary">Enter the code from your authenticator app</p>
+						<p class="text-text-secondary">
+							Enter the code from your authenticator app, or one of your backup codes.
+						</p>
 					</div>
 					<Input
 						type="text"
-						label="2FA Code"
+						label="Authentication code"
 						bind:value={totpCode}
-						placeholder="000000"
+						placeholder="000000 or XXXX-XXXX-XXXX"
 						autocomplete="one-time-code"
 						required
 					/>
@@ -239,7 +241,14 @@ import AnimatedBackground from '$lib/components/layout/AnimatedBackground.svelte
 				</Button>
 
 				{#if requires2FA}
-					<Button variant="ghost" class="w-full" onclick={() => (requires2FA = false)}>
+					<Button
+						variant="ghost"
+						class="w-full"
+						onclick={() => {
+							requires2FA = false;
+							totpCode = '';
+						}}
+					>
 						<ArrowLeft size={16} />
 						Back to login
 					</Button>

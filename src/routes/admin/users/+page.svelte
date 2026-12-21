@@ -11,7 +11,8 @@
 		X,
 		CheckCircle,
 		XCircle,
-		Save
+		Save,
+		KeyRound
 	} from 'lucide-svelte';
 	import { api } from '$lib/api';
 	import { showToast } from '$lib/stores/ui';
@@ -49,6 +50,7 @@
 
 	let deletingId = $state<string | null>(null);
 	let togglingAdmin = $state(false);
+	let resetting2FA = $state(false);
 
 	onMount(() => {
 		loadUsers();
@@ -216,6 +218,27 @@
 			showToast('error', `Failed to ${action} admin`);
 		} finally {
 			togglingAdmin = false;
+		}
+	}
+
+	async function resetUser2FA(userId: string, username: string) {
+		if (
+			!confirm(
+				`Reset 2FA for ${username}? Their authenticator and backup codes stop working and they can set it up again.`
+			)
+		)
+			return;
+		resetting2FA = true;
+		try {
+			await api.resetAdminUser2FA(userId);
+			showToast('success', `2FA reset for ${username}`);
+			if (selectedUser?.id === userId) {
+				selectedUser = await api.getAdminUser(userId);
+			}
+		} catch {
+			showToast('error', 'Failed to reset 2FA');
+		} finally {
+			resetting2FA = false;
 		}
 	}
 
@@ -699,6 +722,19 @@
 								Delete
 							{/snippet}
 						</Button>
+						{#if selectedUser.twoFactorEnabled}
+							<Button
+								variant="secondary"
+								size="sm"
+								disabled={resetting2FA}
+								loading={resetting2FA}
+								onclick={() =>
+									selectedUser && resetUser2FA(selectedUser.id, selectedUser.username)}
+							>
+								<KeyRound size={14} />
+								Reset 2FA
+							</Button>
+						{/if}
 					{/if}
 				</div>
 

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { Lock, Unlock, Plus, Trash2 } from 'lucide-svelte';
 	import { api } from '$lib/api';
-	import { Permission } from '$lib/stores/community';
+	import { Permission, updateChannel as updateChannelInStore } from '$lib/stores/community';
 	import { addToast } from '$lib/stores/ui';
 	import { Button, Modal, Select, Spinner } from '$lib/components/ui';
 	import type { Channel, ChannelPermission, CommunityMember, Role } from '$lib/types';
@@ -46,6 +46,23 @@
 		{ label: 'Voice Speak', description: 'Can speak in this voice channel', bit: Permission.VoiceSpeak }
 	];
 
+	const slowmodePresets: SelectOption[] = [
+		{ value: '0', label: 'Off' },
+		{ value: '5', label: '5 seconds' },
+		{ value: '10', label: '10 seconds' },
+		{ value: '15', label: '15 seconds' },
+		{ value: '30', label: '30 seconds' },
+		{ value: '60', label: '1 minute' },
+		{ value: '120', label: '2 minutes' },
+		{ value: '300', label: '5 minutes' },
+		{ value: '600', label: '10 minutes' },
+		{ value: '900', label: '15 minutes' },
+		{ value: '1800', label: '30 minutes' },
+		{ value: '3600', label: '1 hour' },
+		{ value: '7200', label: '2 hours' },
+		{ value: '21600', label: '6 hours' }
+	];
+
 	let overwrites = $state<ChannelPermission[]>([]);
 	let roles = $state<Role[]>([]);
 	let members = $state<CommunityMember[]>([]);
@@ -54,6 +71,9 @@
 	let isAddingOverwrite = $state(false);
 	let isSavingOverwrite = $state(false);
 	let isDeletingOverwrite = $state(false);
+	let slowmodeValue = $state('0');
+	let savedSlowmode = $state(0);
+	let isSavingSlowmode = $state(false);
 
 	let addTargetType = $state<TargetType>('role');
 	let addTargetId = $state('');
@@ -113,6 +133,13 @@
 			selectedOverwrite.allowPermissions !== editAllowPermissions ||
 			selectedOverwrite.denyPermissions !== editDenyPermissions
 		);
+	});
+
+	let slowmodeOptions = $derived.by<SelectOption[]>(() => {
+		if (slowmodePresets.some((option) => option.value === slowmodeValue)) {
+			return slowmodePresets;
+		}
+		return [{ value: slowmodeValue, label: formatSlowmode(Number(slowmodeValue)) }, ...slowmodePresets];
 	});
 
 	$effect(() => {
@@ -206,6 +233,17 @@
 		return `${value.slice(0, 4)}...${value.slice(-4)}`;
 	}
 
+	function formatSlowmode(seconds: number): string {
+		if (seconds <= 0) return 'Off';
+		if (seconds < 60) return `${seconds} second${seconds === 1 ? '' : 's'}`;
+		if (seconds < 3600) {
+			const minutes = Math.round(seconds / 60);
+			return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+		}
+		const hours = Math.round(seconds / 3600);
+		return `${hours} hour${hours === 1 ? '' : 's'}`;
+	}
+
 	function countBits(mask: number): number {
 		let count = 0;
 		let value = mask >>> 0;
@@ -246,6 +284,8 @@
 
 	async function loadChannelSettings(targetChannel: Channel): Promise<void> {
 		isLoading = true;
+		slowmodeValue = String(targetChannel.slowmodeSeconds ?? 0);
+		savedSlowmode = targetChannel.slowmodeSeconds ?? 0;
 		try {
 			const [fetchedRoles, fetchedMembers, fetchedOverwrites] = await Promise.all([
 				api.getRoles(targetChannel.communityId),
@@ -306,6 +346,29 @@
 			addToast({ type: 'error', message: 'Failed to update private channel setting' });
 		} finally {
 			isTogglingPrivate = false;
+		}
+	}
+
+	async function saveSlowmode(value: string): Promise<void> {
+		if (!channel || isSavingSlowmode) return;
+		const seconds = Number(value);
+		if (!Number.isFinite(seconds) || seconds === savedSlowmode) return;
+
+		isSavingSlowmode = true;
+		try {
+			const updated = await api.updateChannel(channel.id, { slowmodeSeconds: seconds });
+			updateChannelInStore(updated);
+			savedSlowmode = seconds;
+			addToast({
+				type: 'success',
+				message: seconds > 0 ? `Slowmode set to ${formatSlowmode(seconds)}` : 'Slowmode disabled'
+			});
+		} catch (err) {
+			console.error('Failed to update slowmode:', err);
+			slowmodeValue = String(savedSlowmode);
+			addToast({ type: 'error', message: 'Failed to update slowmode' });
+		} finally {
+			isSavingSlowmode = false;
 		}
 	}
 
@@ -418,6 +481,30 @@
 					{:else}
 						<Unlock size={14} />
 						<span>Currently visible to everyone</span>
+					{/if}
+				</div>
+			</section>
+
+			<section class="rounded-lg border border-border bg-background p-4 space-y-3">
+				<div>
+					<h4 class="text-sm font-semibold text-text-primary">Slowmode</h4>
+					<p class="text-xs text-text-muted mt-1">
+						Limits how often members can send messages in this channel. Members with Manage Messages are exempt.
+					</p>
+				</div>
+				<div class="flex items-end gap-3">
+					<Select
+						label="Interval"
+						bind:value={slowmodeValue}
+						options={slowmodeOptions}
+						disabled={isSavingSlowmode}
+						onchange={(event) => void saveSlowmode((event.currentTarget as HTMLSelectElement).value)}
+						class="flex-1"
+					/>
+					{#if isSavingSlowmode}
+						<div class="pb-3">
+							<Spinner size="sm" />
+						</div>
 					{/if}
 				</div>
 			</section>

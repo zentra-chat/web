@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { Spinner } from '$lib/components/ui';
-	import { Send, Plus, X, Smile } from 'lucide-svelte';
+	import { Send, Plus, X, Smile, Timer } from 'lucide-svelte';
 	import { replyingToMessage, editingMessageId, typingUsers, setReplyingTo, setEditingMessage, addToast } from '$lib/stores/ui';
-	import { addMessage, updateMessage, messages, activeCommunityMembers, activeCommunityRoles, setRoles, activeCommunityId } from '$lib/stores/community';
+	import { addMessage, updateMessage, messages, activeChannel, activeCommunityMembers, activeCommunityRoles, setRoles, activeCommunityId } from '$lib/stores/community';
 	import {
 		addDmMessage,
 		updateDmMessage,
@@ -17,7 +17,7 @@
 	import MessageAttachmentPreviews from './MessageAttachmentPreviews.svelte';
 	import MessageInputPopups from './MessageInputPopups.svelte';
 	import { customEmojis } from '$lib/stores/emoji';
-	import { getErrorMessage } from '$lib/utils/apiError';
+	import { getErrorMessage, normalizeApiError } from '$lib/utils/apiError';
 	import {
 		buildEmojiResults,
 		buildMentionResults,
@@ -40,6 +40,8 @@
 	let attachments = $state<File[]>([]);
 	let isSending = $state(false);
 	let showEmojiPicker = $state(false);
+	let slowmodeRemaining = $state(0);
+	let slowmodeTimer: ReturnType<typeof setInterval> | null = null;
 	let textareaRef: HTMLTextAreaElement | null = $state(null);
 	let fileInputRef: HTMLInputElement | null = $state(null);
 	const MESSAGE_INPUT_MAX_HEIGHT = 192;
@@ -65,6 +67,41 @@
 		requestAnimationFrame(() => resizeTextarea());
 	}
 
+	function startSlowmodeCountdown(seconds: number) {
+		if (seconds <= 0) return;
+		if (slowmodeTimer) clearInterval(slowmodeTimer);
+		slowmodeRemaining = seconds;
+		slowmodeTimer = setInterval(() => {
+			slowmodeRemaining -= 1;
+			if (slowmodeRemaining <= 0) {
+				slowmodeRemaining = 0;
+				if (slowmodeTimer) {
+					clearInterval(slowmodeTimer);
+					slowmodeTimer = null;
+				}
+			}
+		}, 1000);
+	}
+
+	function formatSlowmodeShort(seconds: number): string {
+		if (seconds < 60) return `${seconds}s`;
+		if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
+		return `${Math.round(seconds / 3600)}h`;
+	}
+
+	$effect(() => {
+		// Reset the countdown when switching channels.
+		void channelId;
+		void dmConversationId;
+		slowmodeRemaining = 0;
+		return () => {
+			if (slowmodeTimer) {
+				clearInterval(slowmodeTimer);
+				slowmodeTimer = null;
+			}
+		};
+	});
+
 	// Map from lowercase name → emoji for fast :shortcode: lookup on send
 	let customEmojiByName = $derived.by(() => {
 		const map = new SvelteMap<string, (typeof $customEmojis)[number]>();
@@ -78,6 +115,8 @@
 	let mentionSelectedIndex = $state(0);
 
 	let isDm = $derived(!!dmConversationId);
+
+	let channelSlowmode = $derived(isDm ? 0 : ($activeChannel?.slowmodeSeconds ?? 0));
 
 	let mentionResults = $derived(
 		mentionQuery === null
@@ -228,7 +267,7 @@
 		});
 		const trimmedContent = expandCustomEmojis(mentionResolved, customEmojiByName).trim();
 		if (!trimmedContent && attachments.length === 0) return;
-		if (isSending) return;
+		if (isSending || slowmodeRemaining > 0) return;
 
 		isSending = true;
 
@@ -306,9 +345,14 @@
 			attachments = [];
 		} catch (err) {
 			console.error('Failed to send message:', err);
+			const normalized = normalizeApiError(err, 'Failed to send message');
+			if (normalized.status === 429) {
+				const retryAfter = Number(normalized.details?.retryAfter);
+				startSlowmodeCountdown(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 1);
+			}
 			addToast({
 				type: 'error',
-				message: getErrorMessage(err, 'Failed to send message')
+				message: normalized.error
 			});
 		} finally {
 			isSending = false;
@@ -365,6 +409,7 @@
 		}
 
 		if (e.key === 'Enter' && !e.shiftKey) {
+			if (slowmodeRemaining > 0) return;
 			e.preventDefault();
 			handleSubmit();
 		}
@@ -665,6 +710,23 @@
 		></textarea>
 
 		<div class="flex items-center gap-1 pr-1 shrink-0 h-12">
+			{#if slowmodeRemaining > 0}
+				<span
+					class="flex items-center gap-1 px-2 text-xs text-text-muted tabular-nums"
+					title="Slowmode is active"
+				>
+					<Timer size={14} />
+					{slowmodeRemaining}s
+				</span>
+			{:else if channelSlowmode > 0}
+				<span
+					class="flex items-center gap-1 px-2 text-xs text-text-muted"
+					title={`Slowmode is active: one message every ${formatSlowmodeShort(channelSlowmode)}`}
+				>
+					<Timer size={14} />
+					{formatSlowmodeShort(channelSlowmode)}
+				</span>
+			{/if}
 			<div class="relative flex items-center h-full">
 				{#if showEmojiPicker}
 					<div class="absolute bottom-full right-0 mb-4 z-50">
@@ -682,7 +744,7 @@
 			</div>
 			<button
 				onclick={handleSubmit}
-				disabled={isSending || (!content.trim() && attachments.length === 0)}
+				disabled={isSending || slowmodeRemaining > 0 || (!content.trim() && attachments.length === 0)}
 				class="p-3 text-primary hover:text-secondary disabled:text-text-muted disabled:cursor-not-allowed transition-colors flex items-center justify-center h-full"
 				aria-label={$editingMessageId ? 'Save edit' : 'Send message'}
 			>
